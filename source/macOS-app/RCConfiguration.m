@@ -4,6 +4,8 @@
 //
 
 #import "RCConfiguration.h"
+#include "RCSyncMode.h"
+#import "RCDAVSettings.h"
 
 #include <sys/stat.h>
 
@@ -52,6 +54,7 @@ static NSString * const kRCSyncIntervalSeconds = @"SyncIntervalSeconds";
   return [NSDictionary dictionaryWithObjectsAndKeys:
       [NSNumber numberWithInt:1], kRCConfigurationVersion,
       mailProxy, kRCMailProxy,
+      RCDAVDefaultSettings(), @"DAVProxy",
       [NSDictionary dictionaryWithObjectsAndKeys:
           [NSNumber numberWithBool:NO], kRCEnabled,
           [NSNumber numberWithBool:NO], kRCCalendarsEnabled,
@@ -165,6 +168,11 @@ static NSString * const kRCSyncIntervalSeconds = @"SyncIntervalSeconds";
   NSDictionary *contacts;
 
   if (loaded == nil) return NO;
+  if (!RCSyncModeAllowed(RCSyncModeParse([contactsSyncMode UTF8String]), RCSyncServicesSupported()) ||
+      !RCSyncModeAllowed(RCSyncModeParse([calendarsSyncMode UTF8String]), RCSyncServicesSupported())) {
+    if (errorMessage) *errorMessage = @"This system supports Disabled and Cache only, not native publication.";
+    return NO;
+  }
   if (calendarHistoryYears < 0 || calendarHistoryYears > 2) {
     if (errorMessage != NULL) *errorMessage = @"Calendar history must be 0, 1, or 2 years";
     return NO;

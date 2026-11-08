@@ -20,6 +20,12 @@ if ssh "${test_host}" \
   "cd '${remote_relative}' && chmod +x RetroCloudAppGUITests && ./RetroCloudAppGUITests --app \"\$HOME/${remote_relative}/rCloud.app\" --screenshots \"\$HOME/${remote_relative}/screenshots\""; then
   echo "app test artifacts: ${test_host}:~/${remote_relative}"
 else
+  result=$?
+  if [ "$result" -eq 77 ]; then
+    echo "UI coverage blocked: Accessibility approval is required for ${test_host}:~/${remote_relative}/RetroCloudAppGUITests" >&2
+    echo "After approval, rerun the retained command in that directory; no TCC settings were modified." >&2
+    exit 77
+  fi
   local_artifacts="${build_root}/tests/macOS/app/remote-artifacts/${run_name}"
   mkdir -p "${local_artifacts}"
   scp -O -r "${test_host}:${remote_relative}/screenshots" \

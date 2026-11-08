@@ -58,19 +58,45 @@ void RCStatusStart(NSString *configurationPath, NSDictionary *configuration)
   NSEnumerator *e=[names objectEnumerator]; NSString *name;
   while((name=[e nextObject])) {
     NSString *mode=[settings objectForKey:[name stringByAppendingString:@"SyncMode"]];
-    BOOL enabled=[mode isEqual:@"OneWay"] || [mode isEqual:@"TwoWay"];
+    BOOL enabled=[mode isEqual:@"CacheOnly"] || [mode isEqual:@"OneWay"] || [mode isEqual:@"TwoWay"];
     if(!mode) enabled=[[settings objectForKey:[name isEqual:@"Contacts"] ? @"Enabled" : @"CalendarsEnabled"] boolValue];
     enabled=enabled && ![[configuration objectForKey:@"SyncPaused"] boolValue];
     NSMutableDictionary *s=[NSMutableDictionary dictionaryWithObjectsAndKeys:
         enabled ? @"Waiting" : @"Disabled",@"Phase",@"yellow",@"Severity",nil];
+    if (mode) [s setObject:mode forKey:@"Mode"];
     id prior=[old objectForKey:name];
     if([[old objectForKey:@"AccountIdentity"] isEqual:identity] && [prior isKindOfClass:[NSDictionary class]]) {
       id last=[prior objectForKey:@"LastSuccess"];
       if([last isKindOfClass:[NSDate class]]) [s setObject:last forKey:@"LastSuccess"];
+      id cache=[prior objectForKey:@"LastCacheSuccess"];
+      if([cache isKindOfClass:[NSDate class]]) [s setObject:cache forKey:@"LastCacheSuccess"];
     }
     [status setObject:s forKey:name];
   }
+  id dav=[configuration objectForKey:@"DAVProxy"];
+  if (![dav isKindOfClass:[NSDictionary class]]) dav=nil;
+  NSArray *proxyNames=[NSArray arrayWithObjects:@"CardDAVProxy",@"CalDAVProxy",nil];
+  unsigned int i;
+  for (i=0; i<2; i++) {
+    BOOL enabled=[[dav objectForKey:i ? @"CalendarsEnabled" : @"ContactsEnabled"] boolValue];
+    [status setObject:[NSMutableDictionary dictionaryWithObject:
+        enabled ? @"Starting" : @"Disabled" forKey:@"Phase"]
+        forKey:[proxyNames objectAtIndex:i]];
+  }
   Save();
+}
+void RCStatusProxy(NSString *name, NSString *phase, int response)
+{
+  @synchronized(status) {
+    NSMutableDictionary *s=Service(name);
+    if (!s) return;
+    [s setObject:phase forKey:@"Phase"];
+    if (response) {
+      [s setObject:[NSNumber numberWithInt:response] forKey:@"LastResponse"];
+      [s setObject:[NSDate date] forKey:@"LastRequest"];
+    }
+    Save();
+  }
 }
 void RCStatusPhase(NSString *name, NSString *phase)
 {
@@ -124,6 +150,23 @@ void RCStatusFinish(NSString *name, RCWriteJournal *j, BOOL complete)
   if(result.advanceSuccess) [s setObject:[NSDate date] forKey:@"LastSuccess"];
   Save();
 
+  }
+}
+void RCStatusCacheFinish(NSString *name, BOOL complete)
+{
+  @synchronized(status) {
+    if (RCStopRequested) { RCStatusStopping(); return; }
+    NSMutableDictionary *s=Service(name);
+    [s removeObjectForKey:@"Progress"];
+    [s removeObjectForKey:@"PendingCount"];
+    [s removeObjectForKey:@"UploadedCount"];
+    [s removeObjectForKey:@"AttentionCount"];
+    BOOL success=complete && ![s objectForKey:@"ErrorCode"];
+    if (success) [s setObject:[NSDate date] forKey:@"LastCacheSuccess"];
+    else if (![s objectForKey:@"ErrorCode"]) [s setObject:@"Download" forKey:@"ErrorCode"];
+    [s setObject:success ? @"Cached" : @"Error" forKey:@"Phase"];
+    [s setObject:success ? @"green" : @"red" forKey:@"Severity"];
+    Save();
   }
 }
 void RCStatusSchedule(unsigned int interval)

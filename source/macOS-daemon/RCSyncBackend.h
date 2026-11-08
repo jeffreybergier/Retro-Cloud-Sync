@@ -15,5 +15,6 @@ typedef struct {
 } RCSyncBackend;
 /* Supplied by the target's composition unit. No framework probing/fallback
    after a failed operation: backend selection is a platform policy. */
+/* NULL on iOS and Mac OS X 10.7+: only download-only modes are supported. */
 const RCSyncBackend *RCCurrentSyncBackend(void);
 #endif

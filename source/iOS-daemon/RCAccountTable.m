@@ -1,7 +1,6 @@
 #import "RCIOSConfiguration.h"
 #import "RCSettingsPresentation.h"
 #import "RCAccountTable.h"
-#import "RCIOSAccess.h"
 #import <Security/Security.h>
 #include "RCICloudCredentials.h"
 #include "RCIOSCredentialIdentity.h"
@@ -117,6 +116,11 @@ static NSString *SingleSavedAccount(void) {
   [self refreshCollection];
 }
 - (BOOL)saveSetting:(NSString *)key value:(id)value {
+  if (([key isEqual:@"ContactsSyncMode"] || [key isEqual:@"CalendarsSyncMode"]) &&
+      (![value isKindOfClass:[NSString class]] ||
+       !RCSyncModeAllowed(RCSyncModeParse([value UTF8String]),0))) {
+    RCIOSMessage(@"Unsupported mode",@"iOS supports Disabled and Cache only."); return NO;
+  }
   NSDictionary *latest=[[NSFileManager defaultManager] fileExistsAtPath:RCIOSConfigPath()] ?
       [NSDictionary dictionaryWithContentsOfFile:RCIOSConfigPath()] : config_;
   if(unreadable_ || ![[latest objectForKey:@"Contacts"] isKindOfClass:[NSDictionary class]]) {
@@ -129,10 +133,6 @@ static NSString *SingleSavedAccount(void) {
   if(!RCIOSSaveConfiguration(updated)) { RCIOSMessage(@"Cannot save",@"The configuration could not be saved."); return NO; }
   [settings_ setDictionary:sync];
   [config_ release]; config_=[updated mutableCopy];
-  if(([key isEqual:@"ContactsSyncMode"] || [key isEqual:@"CalendarsSyncMode"] || [key isEqual:@"Username"]) &&
-      ![[updated objectForKey:@"SyncPaused"] boolValue] && ![[updated objectForKey:@"ServicePaused"] boolValue])
-    RCIOSRequestAccess(![[sync objectForKey:@"ContactsSyncMode"] isEqual:@"Disabled"],
-        ![[sync objectForKey:@"CalendarsSyncMode"] isEqual:@"Disabled"]);
   return YES;
 }
 - (void)accountChoiceChanged:(NSNotification *)note {
@@ -169,7 +169,7 @@ static NSString *SingleSavedAccount(void) {
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
   (void)table;
   if(section==0) return @"Save Account stores your Apple ID and app-specific password. Remove Password deletes only the saved password. Sync options save automatically.";
-  if(section==1 || section==2) return @"1-way downloads from iCloud. 2-way also updates iCloud. Disabled leaves Mail unchanged.";
+  if(section==1 || section==2) return RCSyncHelp(section==1);
   return @"Changes save automatically. The interval steps by one minute.";
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -191,7 +191,7 @@ static NSString *SingleSavedAccount(void) {
     NSString *key=section==1 ? @"ContactsSyncMode" : (section==2 ? (row ? @"CalendarHistoryYears" : @"CalendarsSyncMode") : @"SyncIntervalSeconds");
     [[cell textLabel] setText:mode ? @"Sync" : (history ? @"Past events" : @"Interval")];
     id value=[settings_ objectForKey:key]; NSString *label;
-    if(mode) label=[value isEqual:@"TwoWay"] ? @"2-way Sync" : ([value isEqual:@"OneWay"] ? @"1-way Sync" : @"Disabled");
+    if(mode) label=RCSyncModeTitle(value);
     else if(history) label=[value intValue]==1 ? @"Last 1 year" : ([value intValue]==2 ? @"Last 2 years" : @"All history");
     else label=RCIntervalText([value integerValue]/60);
     [[cell detailTextLabel] setText:label]; [cell setAccessoryType:UITableViewCellAccessoryDisclosureIndicator];
@@ -205,8 +205,8 @@ static NSString *SingleSavedAccount(void) {
   BOOL mode=section==1 || (section==2 && row==0);
   BOOL history=section==2 && row==1;
   NSString *key=section==1 ? @"ContactsSyncMode" : (section==2 ? (row ? @"CalendarHistoryYears" : @"CalendarsSyncMode") : @"SyncIntervalSeconds");
-  NSArray *values=mode ? @[@"Disabled",@"OneWay",@"TwoWay"] : (history ? @[@0,@1,@2] : @[@300,@900,@1800,@3600]);
-  NSArray *labels=mode ? @[@"Disabled",@"1-way Sync",@"2-way Sync"] : (history ? @[@"All history",@"Last 1 year",@"Last 2 years"] : @[@"5 minutes",@"15 minutes",@"30 minutes",@"1 hour"]);
+  NSArray *values=mode ? @[@"Disabled",@"CacheOnly"] : (history ? @[@0,@1,@2] : @[@300,@900,@1800,@3600]);
+  NSArray *labels=mode ? @[@"Disabled",@"Cache only"] : (history ? @[@"All history",@"Last 1 year",@"Last 2 years"] : @[@"5 minutes",@"15 minutes",@"30 minutes",@"1 hour"]);
   NSString *help=mode ? RCSyncHelp(section==1) : (history ? RCCalendarHistoryHelp() : @"How often to check iCloud for changes.");
   RCChoiceTable *choices=[[RCChoiceTable alloc] initWithSettings:settings_ key:key title:mode ? (section==1 ? @"Contacts Sync" : @"Calendar Sync") : [[[table cellForRowAtIndexPath:path] textLabel] text] values:values labels:labels help:help];
   [[self navigationController] pushViewController:choices animated:YES]; [choices release];

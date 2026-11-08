@@ -5,15 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static AIKeychainStore *RCStore(void)
+static AIKeychainStore *RCStoreNamed(BOOL local)
 {
   AIKeychainStore *store = [[[AIKeychainStore alloc]
-      initWithService:@"com.altivecintelligence.rcloud.icloud"] autorelease];
+      initWithService:local ? @"com.altivecintelligence.rcloud.dav-local" :
+          @"com.altivecintelligence.rcloud.icloud"] autorelease];
   [store setAccessGroup:@RCIOS_KEYCHAIN_GROUP];
   [store setAccessibility:AIKeychainAccessibilityAfterFirstUnlockThisDeviceOnly];
   [store setUpdatesAccessPolicy:YES];
   return store;
 }
+
+static AIKeychainStore *RCStore(void) { return RCStoreNamed(NO); }
 
 static int RCResult(BOOL result, NSError *nativeError, RCError *error)
 {
@@ -24,12 +27,12 @@ static int RCResult(BOOL result, NSError *nativeError, RCError *error)
 }
 
 
-int RCICloudCredentialsSave(const char *username, const void *password,
-                           size_t length, const char *path, RCError *error)
+static int RCSave(const char *username, const void *password,
+                 size_t length, const char *path, RCError *error, BOOL local)
 {
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
   NSError *nativeError = nil;
-  AIKeychainStore *store = RCStore();
+  AIKeychainStore *store = RCStoreNamed(local);
   BOOL result = NO;
   RCErrorClear(error);
   if (!username || !*username || !password || !length || length > 4096) {
@@ -44,8 +47,8 @@ int RCICloudCredentialsSave(const char *username, const void *password,
   return result;
 }
 
-int RCICloudCredentialsCopyPassword(const char *username, char **password,
-                                   size_t *length, RCError *error)
+static int RCCopyPassword(const char *username, char **password,
+                          size_t *length, RCError *error, BOOL local)
 {
   NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
   NSError *nativeError = nil;
@@ -58,7 +61,7 @@ int RCICloudCredentialsCopyPassword(const char *username, char **password,
     RCErrorSet(error, -50, "Invalid iCloud credential parameters");
     [pool drain]; return 0;
   }
-  data = [RCStore() dataForKey:[NSString stringWithUTF8String:username]
+  data = [RCStoreNamed(local) dataForKey:[NSString stringWithUTF8String:username]
                        error:&nativeError];
   if (data) {
     if (![data length] || [data length] > 4096) {
@@ -75,6 +78,15 @@ int RCICloudCredentialsCopyPassword(const char *username, char **password,
   [pool drain];
   return result;
 }
+
+int RCICloudCredentialsSave(const char *u,const void *p,size_t n,const char *path,RCError *e)
+{ return RCSave(u,p,n,path,e,NO); }
+int RCICloudCredentialsCopyPassword(const char *u,char **p,size_t *n,RCError *e)
+{ return RCCopyPassword(u,p,n,e,NO); }
+int RCDAVLocalCredentialsSave(const char *u,const void *p,size_t n,const char *path,RCError *e)
+{ return RCSave(u,p,n,path,e,YES); }
+int RCDAVLocalCredentialsCopyPassword(const char *u,char **p,size_t *n,RCError *e)
+{ return RCCopyPassword(u,p,n,e,YES); }
 
 int RCICloudCredentialsCopyUsername(const char *username, char **saved,
                                    RCError *error)

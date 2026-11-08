@@ -8,13 +8,13 @@
 #import <AltivecCocoa/AIFontAwesome.h>
 
 #import "DaemonStatusView.h"
-#import "MailServerView.h"
+#import "ConnectionsView.h"
 #import "ContactsView.h"
 #import "XPAppKit.h"
 #import "DaemonLogView.h"
 
 static NSString * const kRCDaemonToolbarItem = @"Status";
-static NSString * const kRCMailToolbarItem = @"Mail";
+static NSString * const kRCMailToolbarItem = @"Connections";
 static NSString * const kRCSyncToolbarItem = @"Sync";
 static NSString * const kRCLogToolbarItem = @"Log";
 static NSString * const kRCToolbarIdentifier = @"RetroCloudSyncPreferences";
@@ -69,7 +69,7 @@ static NSString * const kRCWindowFrameAutosaveName = @"RetroCloudSyncPreferences
   NSRect frame;
   NSWindow *window;
   DaemonStatusView *daemonStatusView;
-  MailServerView *mailServerView;
+  ConnectionsView *mailServerView;
   ContactsView *contactsView;
   DaemonLogView *daemonLogView;
   NSToolbar *toolbar;
@@ -107,7 +107,7 @@ static NSString * const kRCWindowFrameAutosaveName = @"RetroCloudSyncPreferences
                                         NSViewHeightSizable];
   daemonStatusView_ = daemonStatusView;
 
-  mailServerView = [[MailServerView alloc]
+  mailServerView = [[ConnectionsView alloc]
       initWithFrame:[[window contentView] bounds]];
   [mailServerView setAutoresizingMask:NSViewWidthSizable |
                                       NSViewHeightSizable];

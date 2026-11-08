@@ -99,6 +99,8 @@ LIBVC_x86_64_LIBRARY = $(call libvc,x86_64)
 MODERN_SIGN_SCRIPT = $(ALTIVEC_ROOT)/make/sign-mac-slice.sh
 MODERN_SIGN_DEPS = $(MODERN_SIGN_SCRIPT)
 include $(SOURCE_ROOT)/make/modern-mac.mk
+include $(SOURCE_ROOT)/make/dav-proxy-tests.mk
+include $(SOURCE_ROOT)/make/cache-worker-tests.mk
 
 include $(SOURCE_ROOT)/make/ios.mk
 

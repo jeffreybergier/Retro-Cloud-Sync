@@ -41,7 +41,9 @@ int main(int argc,char **argv) {
     volatile char *clear=password; for(size_t n=0;n<sizeof(password);n++) clear[n]=0;
     fputs(ok ? "Password saved in Keychain.\n" : "Could not save password.\n",ok ? stdout : stderr); return ok ? 0 : 1;
   }
+#ifdef RCIOS_NATIVE_TESTS
   if(argc>=5 && (!strcmp(argv[1],"--restore-calendars") || !strcmp(argv[1],"--remove-excluded-calendars"))) return RCIOSRestoreCalendars(argc,argv);
+#endif
   if(argc==2 && !strcmp(argv[1],"--daemon")) {
     const char *path="/var/mobile/Library/Application Support/rCloud/Config.plist";
     if(access(path,R_OK)!=0) { puts("rCloud is not configured."); return 0; }
@@ -51,6 +53,7 @@ int main(int argc,char **argv) {
 #ifdef RCIOS_NATIVE_TESTS
   if(argc==3 && !strcmp(argv[1],"--native-tests")) return RCIOSNativeTests(argv[2]);
 #endif
+#ifdef RCIOS_NATIVE_TESTS
   if(argc==2 && (!strcmp(argv[1],"--access") || !strcmp(argv[1],"--request-access"))) {
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
     if(!strcmp(argv[1],"--request-access")) {
@@ -64,6 +67,7 @@ int main(int argc,char **argv) {
     printf("Contacts: %s\nCalendar: %s\n",contacts ? "authorized" : "unavailable",calendars ? "authorized" : "unavailable");
     [pool drain]; return contacts && calendars ? 0 : 1;
   }
+#endif
   if(argc>1) return RCCloudDaemonMain(argc,argv);
   NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
   int result=UIApplicationMain(argc,argv,nil,@"RCIOSSetup"); [pool drain]; return result;

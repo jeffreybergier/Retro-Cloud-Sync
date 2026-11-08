@@ -1,6 +1,7 @@
 #import "RCIOSConfiguration.h"
 #import "RCSettingsPresentation.h"
 #import "RCMailTable.h"
+#import "RCDAVSettings.h"
 
 @implementation RCMailTable
 - (NSArray *)collectionIdentifiersForSection:(NSInteger)section;
@@ -90,6 +91,8 @@
     }
     [mail setObject:values forKey:service ? @"SMTP" : @"IMAP"];
   }
+  NSString *davError=RCDAVSettingsError(RCDAVSettings(config_),mail);
+  if (davError) { RCIOSMessage(@"Invalid ports",davError); return; }
   [config_ setObject:mail forKey:@"MailProxy"];
   [config_ setObject:[NSDate date] forKey:@"SettingsUpdatedAt"];
   if(!RCIOSSaveConfiguration(config_)) { RCIOSMessage(@"Cannot save",@"The configuration could not be saved."); return; }

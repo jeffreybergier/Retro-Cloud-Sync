@@ -12,8 +12,14 @@ rCloud_SOURCES += $(RC_TEST_SOURCE)
 rCloud_GROUPS = daemon_entry
 GROUP_daemon_entry_SOURCES = ../macOS-daemon/main.m
 GROUP_daemon_entry_FLAGS = -Dmain=RCCloudDaemonMain
-rCloud_SOURCES += $(wildcard *.m) $(wildcard ../shared/*.c) \
- $(addprefix ../macOS-daemon/,RCContactGraph.m RCCalendarGraph.m RCTwoWaySync.m RCNativeExchange.m RCNativeSystemStore.m RCNativeCalendarRecovery.m RCPlatformDate.m RCTwoWayFields.m RCContactTwoWay.m RCContactPhotoCache.m RCCalendarTwoWay.m RCCalendarOperations.m RCLogger.m RCStatus.m RCMailProxy.c)
+IOS_NATIVE_SOURCES = RCIOSAccess.m RCIOSNativeStore.m RCIOSCalendarRecovery.m
+rCloud_SOURCES += $(filter-out $(IOS_NATIVE_SOURCES),$(wildcard *.m)) $(wildcard ../shared/*.c) ../shared/RCDAVSettings.m \
+ $(addprefix ../macOS-daemon/,RCContactGraph.m RCCalendarGraph.m RCTwoWaySync.m RCNativeExchange.m RCPlatformDate.m RCTwoWayFields.m RCContactTwoWay.m RCContactPhotoCache.m RCCalendarTwoWay.m RCCalendarOperations.m RCLogger.m RCStatus.m RCMailProxy.c)
+# Native adapters are historical, opt-in test/recovery coverage only.
+ifneq ($(strip $(RC_TEST_SOURCE)),)
+rCloud_SOURCES += $(IOS_NATIVE_SOURCES) ../macOS-daemon/RCNativeSystemStore.m ../macOS-daemon/RCNativeCalendarRecovery.m
+rCloud_LDFLAGS += -framework AddressBook -framework EventKit
+endif
 rCloud_CORE = static
 rCloud_COCOA = static
 rCloud_DEPENDENCIES = libical libvc
@@ -23,7 +29,7 @@ rCloud_OBJCFLAGS_armv7 = $(if $(filter debug,$(CONFIG)),-mllvm -fast-isel=false)
 rCloud_SANDBOX = unsandboxed
 rCloud_FLAGS_armv7 = -I$(SDK_armv7)/usr/include/libxml2
 rCloud_FLAGS_arm64 = -I$(SDK_arm64)/usr/include/libxml2
-rCloud_LDFLAGS = -framework Foundation -framework UIKit -framework CoreGraphics -framework AddressBook -framework EventKit -framework CoreText -framework CoreFoundation -framework Security -framework SystemConfiguration -lxml2
+rCloud_LDFLAGS += -framework Foundation -framework UIKit -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework Security -framework SystemConfiguration -lxml2
 rCloud_PLIST = $(OUTPUT_DIR)/generated/Info.plist
 GENERATORS = plist
 GEN_plist_OUTPUT = $(rCloud_PLIST)

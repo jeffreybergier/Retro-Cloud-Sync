@@ -4,12 +4,45 @@
 #import <Foundation/Foundation.h>
 #include <signal.h>
 #include <errno.h>
+#include "RCSyncMode.h"
+
+static inline NSArray *RCSyncModeChoices(void)
+{
+  return RCSyncServicesSupported() ?
+      [NSArray arrayWithObjects:@"Disabled", @"CacheOnly", @"OneWay", @"TwoWay", nil] :
+      [NSArray arrayWithObjects:@"Disabled", @"CacheOnly", nil];
+}
+static inline NSString *RCSyncModeTitle(NSString *mode)
+{
+  if ([mode isEqual:@"CacheOnly"]) return @"Cache only";
+  if ([mode isEqual:@"OneWay"]) return @"1-way Sync";
+  if ([mode isEqual:@"TwoWay"]) return @"2-way Sync";
+  return [mode isEqual:@"Disabled"] ? @"Disabled" : @"Unsupported mode";
+}
+static inline BOOL RCStatusIsCache(NSDictionary *service)
+{ return [[service objectForKey:@"Mode"] isEqual:@"CacheOnly"]; }
 
 static inline BOOL RCStatusIsLive(NSDictionary *snapshot)
 {
   int pid=[[snapshot objectForKey:@"PID"] intValue];
   return [[snapshot objectForKey:@"Running"] boolValue] && pid>0 &&
       (kill(pid,0)==0 || errno==EPERM);
+}
+static inline NSString *RCDAVStatusText(NSDictionary *snapshot, BOOL calendars)
+{
+  NSDictionary *s=[snapshot objectForKey:calendars ? @"CalDAVProxy" : @"CardDAVProxy"];
+  NSString *phase=[s objectForKey:@"Phase"];
+  if ([phase isEqual:@"Disabled"]) return @"Disabled";
+  if (!RCStatusIsLive(snapshot)) return @"Background service stopped";
+  if ([phase isEqual:@"Credentials"]) return @"Keychain password unavailable — see Log";
+  if ([phase isEqual:@"Configuration"]) return @"Invalid setup or port unavailable — see Log";
+  if ([phase isEqual:@"Starting"]) return @"Starting connection…";
+  if ([phase isEqual:@"Listening"]) {
+    id response=[s objectForKey:@"LastResponse"];
+    if (response) return [NSString stringWithFormat:@"Listening; last HTTP response %@",response];
+    return @"Listening; no client requests yet";
+  }
+  return @"Not started";
 }
 static inline NSString *RCStatusErrorText(NSString *code)
 {
@@ -32,6 +65,7 @@ static inline NSString *RCStatusChangesText(NSDictionary *service)
       return @"Uploaded to iCloud; local confirmation on next sync. No action needed.";
     return [NSString stringWithFormat:@"%ld %@ uploaded to iCloud; see current sync status",uploaded,uploaded==1 ? @"change" : @"changes"];
   }
+  if (RCStatusIsCache(service)) return @"No native publication or uploads";
   return [[service objectForKey:@"PendingCount"] description] ?: @"Unknown";
 }
 static inline NSString *RCStatusText(NSDictionary *service, BOOL live)
@@ -42,8 +76,9 @@ static inline NSString *RCStatusText(NSDictionary *service, BOOL live)
   NSString *error=RCStatusErrorText([service objectForKey:@"ErrorCode"]);
   if(error) return error;
   if([phase isEqual:@"UpToDate"]) return @"Up to date";
+  if([phase isEqual:@"Cached"]) return @"Cache refreshed — system apps unchanged";
   if([phase isEqual:@"Stopping"]) return @"Stopping — saving progress…";
-  if([phase isEqual:@"Waiting"]) return @"Waiting to sync";
+  if([phase isEqual:@"Waiting"]) return RCStatusIsCache(service) ? @"Waiting to download" : @"Waiting to sync";
   if([phase isEqual:@"Downloading"]) return @"Downloading from iCloud…";
   if([phase isEqual:@"Photos"]) return @"Checking contact photos…";
   if([phase isEqual:@"Applying"]) return @"Applying local changes…";
@@ -58,12 +93,13 @@ static inline NSString *RCIntervalText(NSInteger minutes)
 }
 static inline NSString *RCCalendarHistoryHelp(void)
 {
-  return @"All future events are included. Older imported events leave the local calendar; iCloud keeps them. Ongoing recurring series are kept in full.";
+  return @"Limits calendar downloads, not native DAV accounts. Ongoing recurring series are kept in full. Cache-only retains previously cached bodies; this is a mirror, not an archival backup.";
 }
 static inline NSString *RCSyncHelp(BOOL contacts)
 {
-  return contacts ? @"1-way: iCloud → device. 2-way: iCloud ↔ device. Two-way sync uploads supported contact additions, edits, and deletions. Unsupported changes remain pending; see Log." :
-      @"1-way: iCloud → device. 2-way: iCloud ↔ device. Two-way sync uploads supported event additions, edits, and deletions in imported iCloud calendars. Recurrence structure changes remain pending; see Log.";
+  if (!RCSyncServicesSupported()) return @"Cache only downloads to rCloud's SQLite database. It never accesses system contacts/calendars or uploads changes. Native DAV connections are configured separately.";
+  return contacts ? @"Cache only: download without publishing. 1-way: iCloud → device. 2-way: iCloud ↔ device. Two-way sync uploads supported contact additions, edits, and deletions. Unsupported changes remain pending; see Log." :
+      @"Cache only: download without publishing. 1-way: iCloud → device. 2-way: iCloud ↔ device. Two-way sync uploads supported event additions, edits, and deletions in imported iCloud calendars. Recurrence structure changes remain pending; see Log.";
 }
 static inline NSString *RCMailFieldError(NSString *value, BOOL host, BOOL local)
 {

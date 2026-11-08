@@ -3,6 +3,9 @@
 #import "RCSyncBackend.h"
 #import "RCStatus.h"
 #include "RCSyncFollowup.h"
+#include "RCSyncMode.h"
+#include "RCDAVProxy.h"
+#import "RCDAVSettings.h"
 #import "RCCalendarOperations.h"
 #import "RCContactPhoto.h"
 #import "RCLogger.h"
@@ -13,6 +16,7 @@
 
 #import <Foundation/Foundation.h>
 #import <AltivecCore/AltivecCore.h>
+#include <libxml/parser.h>
 
 #include "RCMailProxy.h"
 #include "RCCardDAVMirror.h"
@@ -78,6 +82,8 @@ typedef struct {
   char *calendarDescriptionPath;
   int contactsEnabled;
   int contactsTwoWay;
+  int contactsCacheOnly;
+  int calendarsCacheOnly;
   int calendarsTwoWay;
   int calendarsEnabled;
   int calendarHistoryYears;
@@ -131,8 +137,8 @@ static NSString *RCSyncModeFromConfiguration(NSDictionary *configuration,
 
   if (mode != nil) {
     if ([mode isKindOfClass:[NSString class]] &&
-        ([mode isEqualToString:@"Disabled"] || [mode isEqualToString:@"OneWay"] ||
-         [mode isEqualToString:@"TwoWay"])) {
+        RCSyncModeAllowed(RCSyncModeParse([mode UTF8String]),
+                         RCSyncServicesSupported())) {
       return mode;
     }
     return nil;
@@ -142,6 +148,7 @@ static NSString *RCSyncModeFromConfiguration(NSDictionary *configuration,
     return @"Disabled";
   if (![enabled isKindOfClass:[NSNumber class]])
     return nil;
+  if ([enabled boolValue] && !RCSyncServicesSupported()) return nil;
   return [enabled boolValue] ? @"OneWay" : @"Disabled";
 }
 
@@ -217,8 +224,8 @@ static BOOL RCHasPendingWrites(RCWriteJournal *journal)
 /* Keychain can block in a system authorization dialog. Run only that read in
    a disposable copy of this same executable (preserving its Keychain ACL).
    It has no sync stores or sessions. Its stdout is a private pipe, never a log. */
-static BOOL RCCopyPasswordForWorker(RCSyncWorker *worker, char **password,
-                                    size_t *length, RCError *error)
+static BOOL RCCopyCredentialForWorker(RCSyncWorker *worker, char **password,
+                                    size_t *length, RCError *error, BOOL local)
 {
 #if TARGET_OS_IPHONE
   /* SecItem reads do not present the Mac login-Keychain ACL dialog. */
@@ -230,13 +237,14 @@ static BOOL RCCopyPasswordForWorker(RCSyncWorker *worker, char **password,
       [username caseInsensitiveCompare:[NSString stringWithUTF8String:worker->username]]!=NSOrderedSame) {
     RCErrorSet(error,1,"Account configuration changed; restart the daemon"); return NO;
   }
-  return RCICloudCredentialsCopyPassword(worker->username,password,length,error);
+  return local ? RCDAVLocalCredentialsCopyPassword(worker->username,password,length,error) :
+      RCICloudCredentialsCopyPassword(worker->username,password,length,error);
 #else
   NSTask *task=[[[NSTask alloc] init] autorelease];
   NSPipe *pipe=[NSPipe pipe];
   NSString *directory=[[NSString stringWithUTF8String:worker->databasePath] stringByDeletingLastPathComponent];
   [task setLaunchPath:[directory stringByAppendingPathComponent:@"rcloudd"]];
-  [task setArguments:[NSArray arrayWithObjects:@"--read-credentials",
+  [task setArguments:[NSArray arrayWithObjects:local ? @"--read-local-dav-credentials" : @"--read-credentials",
       [NSString stringWithUTF8String:worker->configurationPath],nil]];
   [task setStandardOutput:pipe]; [task setStandardError:[NSFileHandle fileHandleWithNullDevice]];
   char *buffer=calloc(4097,1); size_t used=0; BOOL ok=NO, launched=NO;
@@ -247,7 +255,8 @@ static BOOL RCCopyPasswordForWorker(RCSyncWorker *worker, char **password,
       [task launch]; launched=YES;
       int fd=[[pipe fileHandleForReading] fileDescriptor];
       fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);
-      while(!RCStopRequested && used<4096) {
+      time_t deadline=time(NULL)+60;
+      while(!RCStopRequested && used<4096 && time(NULL)<deadline) {
         fd_set reads; FD_ZERO(&reads); FD_SET(fd,&reads);
         struct timeval timeout={0,100000};
         int ready=select(fd+1,&reads,NULL,NULL,&timeout);
@@ -278,7 +287,11 @@ static BOOL RCCopyPasswordForWorker(RCSyncWorker *worker, char **password,
 #endif
 }
 
-static int RCReadCredentialsHelper(const char *configurationPath)
+static BOOL RCCopyPasswordForWorker(RCSyncWorker *worker, char **password,
+                                    size_t *length, RCError *error)
+{ return RCCopyCredentialForWorker(worker,password,length,error,NO); }
+
+static int RCReadCredentialsHelper(const char *configurationPath,BOOL local)
 {
   struct stat output;
   /* Refuse terminal/file output so this private transport cannot print secrets
@@ -289,7 +302,8 @@ static int RCReadCredentialsHelper(const char *configurationPath)
   id username=[contacts isKindOfClass:[NSDictionary class]] ? [contacts objectForKey:@"Username"] : nil;
   if(![username isKindOfClass:[NSString class]]) return 1;
   char *password=NULL; size_t length=0,offset=0; RCError error;
-  if(!RCICloudCredentialsCopyPassword([username UTF8String],&password,&length,&error)) return 1;
+  if(!(local ? RCDAVLocalCredentialsCopyPassword([username UTF8String],&password,&length,&error) :
+      RCICloudCredentialsCopyPassword([username UTF8String],&password,&length,&error))) return 1;
   while(offset<length) {
     ssize_t n=write(STDOUT_FILENO,password+offset,length-offset);
     if(n<0 && errno==EINTR) continue;
@@ -298,6 +312,98 @@ static int RCReadCredentialsHelper(const char *configurationPath)
   }
   RCICloudCredentialsClearPassword(password,length);
   return offset==length ? 0 : 1;
+}
+
+/* Startup runs off the main run loop: Keychain authorization must not block
+   Mail or UI status. Configuration is borrowed until this worker is joined. */
+typedef struct {
+  pthread_t thread;
+  int started;
+  NSDictionary *configuration;
+  RCSyncWorker credentials;
+  RCDAVProxy *listeners[2];
+} RCDAVWorker;
+
+static void RCDAVActivity(int response,void *context)
+{
+  NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+  NSString *service=(NSString *)context;
+  RCStatusProxy(service,@"Listening",response);
+  RCLogger(response>=400 ? RCLogWarning : RCLogDebug,[service UTF8String],
+      "Request",@"Local client received HTTP %d",response);
+  [pool drain];
+}
+static void *RCDAVWorkerMain(void *context)
+{
+  RCDAVWorker *worker=context;
+  NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+  NSDictionary *settings=RCDAVSettings(worker->configuration);
+  char *password=NULL,*local=NULL; size_t length=0,localLength=0;
+  RCError error; RCErrorClear(&error);
+  BOOL credentials=RCCopyCredentialForWorker(&worker->credentials,&password,&length,&error,NO) &&
+      RCCopyCredentialForWorker(&worker->credentials,&local,&localLength,&error,YES);
+  unsigned int i;
+  for (i=0; i<2 && !RCStopRequested; i++) {
+    NSString *name=i ? @"CalDAVProxy" : @"CardDAVProxy";
+    if (![[settings objectForKey:i ? @"CalendarsEnabled" : @"ContactsEnabled"] boolValue]) continue;
+    if (!credentials || strlen(password)!=length || strlen(local)!=localLength) {
+      RCStatusProxy(name,@"Credentials",0);
+      RCLogger(RCLogWarning,[name UTF8String],"Startup",@"Saved iCloud or local DAV password unavailable; use Connections to set up the account");
+      continue;
+    }
+    RCDAVProxyConfig config; memset(&config,0,sizeof(config));
+    config.localPort=[[settings objectForKey:i ? @"CalendarsPort" : @"ContactsPort"] intValue];
+    config.upstreamURL=i ? "https://caldav.icloud.com/" : "https://contacts.icloud.com/";
+    config.allowedHostSuffix=".icloud.com";
+    config.certificatePath=worker->credentials.certificatePath;
+    config.username=worker->credentials.username;
+    config.password=password; config.localPassword=local;
+    config.activity=RCDAVActivity; config.context=name;
+    worker->listeners[i]=RCDAVProxyStart(&config,&error);
+    RCStatusProxy(name,worker->listeners[i] ? @"Listening" : @"Configuration",0);
+    RCLogger(worker->listeners[i] ? RCLogInfo : RCLogError,[name UTF8String],"Startup",
+        worker->listeners[i] ? @"Loopback DAV listener ready on port %u" : @"Could not start loopback DAV listener on port %u",config.localPort);
+  }
+  RCICloudCredentialsClearPassword(password,length);
+  RCICloudCredentialsClearPassword(local,localLength);
+  [pool drain]; return NULL;
+}
+static void RCDAVWorkerStop(RCDAVWorker *worker)
+{
+  unsigned int i;
+  if (worker->started) pthread_join(worker->thread,NULL);
+  for (i=0; i<2; i++) RCDAVProxyRequestStop(worker->listeners[i]);
+  for (i=0; i<2; i++) RCDAVProxyStop(worker->listeners[i]);
+  free(worker->credentials.username); free(worker->credentials.databasePath);
+  free(worker->credentials.configurationPath); free(worker->credentials.certificatePath);
+  memset(worker,0,sizeof(*worker));
+}
+static void RCDAVWorkerStart(RCDAVWorker *worker,NSDictionary *configuration,
+    NSString *directory,NSString *configurationPath,NSString *certificatePath)
+{
+  NSDictionary *settings=RCDAVSettings(configuration);
+  NSString *error=RCDAVSettingsError(settings,[configuration objectForKey:@"MailProxy"]);
+  id account=[configuration objectForKey:@"Contacts"];
+  id username=[account isKindOfClass:[NSDictionary class]] ? [account objectForKey:@"Username"] : nil;
+  if (!error && ![[settings objectForKey:@"ContactsEnabled"] boolValue] &&
+      ![[settings objectForKey:@"CalendarsEnabled"] boolValue]) return;
+  if (![username isKindOfClass:[NSString class]] || ![username length]) error=@"Save an iCloud account before enabling DAV.";
+  if (!error) {
+    worker->configuration=configuration;
+    worker->credentials.username=RCCopyCString([username UTF8String]);
+    worker->credentials.configurationPath=RCCopyCString([configurationPath fileSystemRepresentation]);
+    worker->credentials.databasePath=RCCopyCString([[directory stringByAppendingPathComponent:@"Contacts.sqlite"] fileSystemRepresentation]);
+    worker->credentials.certificatePath=RCCopyCString([certificatePath fileSystemRepresentation]);
+    if (worker->credentials.username && worker->credentials.configurationPath &&
+        worker->credentials.databasePath && worker->credentials.certificatePath &&
+        pthread_create(&worker->thread,NULL,RCDAVWorkerMain,worker)==0) {
+      worker->started=1; return;
+    }
+    RCDAVWorkerStop(worker); error=@"Could not start DAV worker.";
+  }
+  RCLogger(RCLogError,"DAV","Startup",@"%@",error);
+  RCStatusProxy(@"CardDAVProxy",@"Configuration",0);
+  RCStatusProxy(@"CalDAVProxy",@"Configuration",0);
 }
 
 static int RCStopSQL(void *unused)
@@ -312,8 +418,12 @@ static void *RCSyncWorkerMain(void *context)
   int followup=0;
 
   NSAutoreleasePool *accessPool=[[NSAutoreleasePool alloc] init];
-  const RCSyncBackend *backend=RCCurrentSyncBackend();
-  backend->requestAccess(worker->contactsEnabled,worker->calendarsEnabled);
+  BOOL needsPublication=(worker->contactsEnabled && !worker->contactsCacheOnly) ||
+      (worker->calendarsEnabled && !worker->calendarsCacheOnly);
+  const RCSyncBackend *backend=needsPublication ? RCCurrentSyncBackend() : NULL;
+  if (backend) backend->requestAccess(
+      worker->contactsEnabled && !worker->contactsCacheOnly,
+      worker->calendarsEnabled && !worker->calendarsCacheOnly);
   [accessPool release];
 
   /* This per-user LaunchAgent runs in the graphical login session. Keep
@@ -355,7 +465,8 @@ static void *RCSyncWorkerMain(void *context)
     if (worker->contactsEnabled && !RCStopRequested) {
       RCLoggerSetContext("Contacts", poll);
       RCErrorClear(&error);
-      if(!backend->waitForAccess(YES,&error)) {
+      if(!worker->contactsCacheOnly &&
+          (!backend || !backend->waitForAccess(YES,&error))) {
         if(!RCStopRequested) {
           RCStatusFailure(@"Contacts",@"Access");
           RCLogger(RCLogWarning,"Contacts","Access",@"Sync skipped: %s",error.message);
@@ -408,6 +519,15 @@ static void *RCSyncWorkerMain(void *context)
           RCHTTPClientDestroy(photos);
         }
         if (RCStopRequested) goto contacts_finished;
+        if (worker->contactsCacheOnly) {
+          if (password && !contactsFetched) RCStatusFailure(@"Contacts",@"Download");
+          RCStatusCacheFinish(@"Contacts", contactsFetched);
+          goto contacts_finished;
+        }
+        if (!backend) {
+          RCStatusFailure(@"Contacts",@"Configuration");
+          goto contacts_finished;
+        }
         /* A failed fetch (or locked Keychain) must not prevent retrying the
            last committed mirror. The bridge refuses a never-completed mirror. */
         if(password && !contactsFetched) RCStatusFailure(@"Contacts",@"Download");
@@ -444,7 +564,8 @@ contacts_finished:
       RCCalendarStore *calendarStore;
       RCLoggerSetContext("Calendars", poll);
       RCErrorClear(&error);
-      if(!backend->waitForAccess(NO,&error)) {
+      if(!worker->calendarsCacheOnly &&
+          (!backend || !backend->waitForAccess(NO,&error))) {
         if(!RCStopRequested) {
           RCStatusFailure(@"Calendars",@"Access");
           RCLogger(RCLogWarning,"Calendars","Access",@"Sync skipped: %s",error.message);
@@ -485,6 +606,16 @@ contacts_finished:
         }
         if (RCStopRequested) goto calendar_finished;
         if(password && !calendarsFetched) RCStatusFailure(@"Calendars",@"Download");
+        if (worker->calendarsCacheOnly) {
+          /* Retain out-of-scope bodies: no native publication or history
+             compaction is implied by a completed cache download. */
+          RCStatusCacheFinish(@"Calendars", calendarsFetched);
+          goto calendar_finished;
+        }
+        if (!backend) {
+          RCStatusFailure(@"Calendars",@"Configuration");
+          goto calendar_finished;
+        }
         RCStatusPhase(@"Calendars",@"Applying");
         RCErrorClear(&error);
         BOOL exported;
@@ -578,13 +709,15 @@ static BOOL RCSyncWorkerStart(RCSyncWorker *worker, NSDictionary *configuration,
   calendarsSyncMode = RCSyncModeFromConfiguration(contacts, @"CalendarsSyncMode",
                                                   @"CalendarsEnabled", NO);
   if (contactsSyncMode == nil || calendarsSyncMode == nil) {
-    RCLogger(RCLogError, "Account", "Startup", @"Contacts and Calendars sync mode configuration is invalid");
+    RCLogger(RCLogError, "Account", "Startup", @"Unsupported sync mode: use Disabled or CacheOnly on iOS and Mac OS X 10.7+. OneWay/TwoWay require Mac OS X 10.4–10.6.");
     return NO;
   }
   worker->contactsTwoWay = [contactsSyncMode isEqualToString:@"TwoWay"];
   worker->calendarsTwoWay = [calendarsSyncMode isEqualToString:@"TwoWay"];
-  worker->contactsEnabled = worker->contactsTwoWay || [contactsSyncMode isEqualToString:@"OneWay"];
-  worker->calendarsEnabled = worker->calendarsTwoWay || [calendarsSyncMode isEqualToString:@"OneWay"];
+  worker->contactsCacheOnly = [contactsSyncMode isEqualToString:@"CacheOnly"];
+  worker->calendarsCacheOnly = [calendarsSyncMode isEqualToString:@"CacheOnly"];
+  worker->contactsEnabled = ![contactsSyncMode isEqualToString:@"Disabled"];
+  worker->calendarsEnabled = ![calendarsSyncMode isEqualToString:@"Disabled"];
   historyYears = [contacts objectForKey:@"CalendarHistoryYears"];
   worker->calendarHistoryYears = historyYears == nil ? 2 :
       ([historyYears isKindOfClass:[NSNumber class]] ? [historyYears intValue] : -1);
@@ -796,10 +929,13 @@ int main(int argc, char *argv[])
   RCMailProxyConfig mailConfigs[2];
   RCMailProxy *mailProxy;
   RCSyncWorker syncWorker;
+  RCDAVWorker davWorker;
+  memset(&davWorker,0,sizeof(davWorker));
 
-  if(argc==3 && !strcmp(argv[1],"--read-credentials")) {
+  if(argc==3 && (!strcmp(argv[1],"--read-credentials") || !strcmp(argv[1],"--read-local-dav-credentials"))) {
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
-    int result=RCReadCredentialsHelper(argv[2]); [pool release]; return result;
+    int result=RCReadCredentialsHelper(argv[2],!strcmp(argv[1],"--read-local-dav-credentials"));
+    [pool release]; return result;
   }
 
   signal(SIGINT, HandleTerminationSignal);
@@ -871,6 +1007,14 @@ int main(int argc, char *argv[])
     [processPool release]; return ok ? 0 : 1;
   }
 #if !TARGET_OS_IPHONE
+  if (argc>1 && !RCSyncServicesSupported() &&
+      (!strcmp(argv[1],"--test-calendar-syncservices") ||
+       !strcmp(argv[1],"--unregister-calendar-test-client") ||
+       !strcmp(argv[1],"--test-syncservices") ||
+       !strcmp(argv[1],"--unregister-syncservices-test-client"))) {
+    RCLogger(RCLogError,"Daemon","Test",@"Sync Services requires Mac OS X 10.4–10.6");
+    [processPool release]; return 1;
+  }
   if (argc == 4 && strcmp(argv[1], "--test-calendar-syncservices") == 0) {
     RCError error;
     RCCalendarStore *store=RCCalendarStoreOpen(argv[2],"calendar-test",&error);
@@ -948,6 +1092,8 @@ int main(int argc, char *argv[])
     return 1;
   }
 
+  /* Initialize legacy libxml before either downloader or proxy threads. */
+  xmlInitParser();
 #if TARGET_OS_IPHONE
   daemonDirectory = [configurationPath stringByDeletingLastPathComponent];
 #else
@@ -980,6 +1126,7 @@ int main(int argc, char *argv[])
   RCStatusStart(configurationPath,configuration);
   if(paused) { RCStatusStopping(); RCStatusStop(); }
   if (configuration != nil && !paused) {
+    RCDAVWorkerStart(&davWorker,configuration,daemonDirectory,configurationPath,certificatePath);
     if (!RCSyncWorkerStart(&syncWorker, configuration, daemonDirectory, configurationPath)) {
       RCLogger(RCLogError, "Account", "Startup", @"Sync initialization failed; mail proxy remains available");
       RCStatusFailure(@"Contacts",@"Configuration");
@@ -1019,6 +1166,7 @@ int main(int argc, char *argv[])
   RCLogger(RCLogInfo, "Daemon", "Shutdown", @"Stop requested; waiting for active work");
   RCStatusStopping();
   RCMailProxyRequestStop(mailProxy);
+  RCDAVWorkerStop(&davWorker);
   RCSyncWorkerStop(&syncWorker);
   RCStatusStop();
   RCMailProxyStopForExit(mailProxy);

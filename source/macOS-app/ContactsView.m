@@ -73,7 +73,7 @@
     const float controlSpacing = 4;
     const float boxTitleHeight = 14;
     const float accountBoxHeight = 104;
-    const float syncBoxHeight = 98;
+    const float syncBoxHeight = 122;
     const float intervalBoxHeight = 70;
     const float actionButtonHeight = 26;
 
@@ -149,10 +149,10 @@
     contactsSyncMatrix_ = [[NSMatrix alloc]
         initWithFrame:NSMakeRect(innerLeft,
                                  NSMinY(contactsBoxFrame) + boxPadding,
-                                 innerRight - innerLeft, 68)
+                                 innerRight - innerLeft, 92)
                   mode:NSRadioModeMatrix
              prototype:radioCell
-          numberOfRows:3
+          numberOfRows:[RCSyncModeChoices() count]
        numberOfColumns:1];
     [contactsSyncMatrix_ setCellSize:NSMakeSize(innerRight - innerLeft, 20)];
     [contactsSyncMatrix_ setIntercellSpacing:
@@ -160,13 +160,15 @@
     [contactsSyncMatrix_ setAutosizesCells:YES];
     [contactsSyncMatrix_
         setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
-    [[contactsSyncMatrix_ cellAtRow:0 column:0]
-        setTitle:@"Disabled"];
-    [[contactsSyncMatrix_ cellAtRow:1 column:0]
-        setTitle:@"1-way Sync: iCloud → Address Book"];
-    [[contactsSyncMatrix_ cellAtRow:2 column:0]
-        setTitle:@"2-way Sync: iCloud ↔ Address Book"];
-    [[contactsSyncMatrix_ cellAtRow:2 column:0] setEnabled:YES];
+    NSArray *choices=RCSyncModeChoices();
+    unsigned int modeIndex;
+    for (modeIndex=0; modeIndex<[choices count]; modeIndex++)
+      [[contactsSyncMatrix_ cellAtRow:modeIndex column:0]
+          setTitle:RCSyncModeTitle([choices objectAtIndex:modeIndex])];
+    if (RCSyncServicesSupported()) {
+      [[contactsSyncMatrix_ cellAtRow:2 column:0] setTitle:@"1-way Sync: iCloud → Address Book"];
+      [[contactsSyncMatrix_ cellAtRow:3 column:0] setTitle:@"2-way Sync: iCloud ↔ Address Book"];
+    }
     [contactsSyncMatrix_ setToolTip:RCSyncHelp(YES)];
     [contactsSyncMatrix_ setTarget:self];
     [contactsSyncMatrix_ setAction:@selector(syncSettingsChanged:)];
@@ -177,10 +179,10 @@
     calendarsSyncMatrix_ = [[NSMatrix alloc]
         initWithFrame:NSMakeRect(innerLeft,
                                  NSMinY(calendarsBoxFrame) + boxPadding,
-                                 innerRight - innerLeft - 160, 68)
+                                 innerRight - innerLeft - 160, 92)
                   mode:NSRadioModeMatrix
              prototype:radioCell
-          numberOfRows:3
+          numberOfRows:[RCSyncModeChoices() count]
        numberOfColumns:1];
     [calendarsSyncMatrix_ setCellSize:NSMakeSize(innerRight - innerLeft - 160, 20)];
     [calendarsSyncMatrix_ setIntercellSpacing:
@@ -188,13 +190,13 @@
     [calendarsSyncMatrix_ setAutosizesCells:YES];
     [calendarsSyncMatrix_
         setAutoresizingMask:NSViewWidthSizable | NSViewMinYMargin];
-    [[calendarsSyncMatrix_ cellAtRow:0 column:0]
-        setTitle:@"Disabled"];
-    [[calendarsSyncMatrix_ cellAtRow:1 column:0]
-        setTitle:@"1-way Sync: iCloud → iCal"];
-    [[calendarsSyncMatrix_ cellAtRow:2 column:0]
-        setTitle:@"2-way Sync: iCloud ↔ iCal"];
-    [[calendarsSyncMatrix_ cellAtRow:2 column:0] setEnabled:YES];
+    for (modeIndex=0; modeIndex<[choices count]; modeIndex++)
+      [[calendarsSyncMatrix_ cellAtRow:modeIndex column:0]
+          setTitle:RCSyncModeTitle([choices objectAtIndex:modeIndex])];
+    if (RCSyncServicesSupported()) {
+      [[calendarsSyncMatrix_ cellAtRow:2 column:0] setTitle:@"1-way Sync: iCloud → iCal"];
+      [[calendarsSyncMatrix_ cellAtRow:3 column:0] setTitle:@"2-way Sync: iCloud ↔ iCal"];
+    }
     [calendarsSyncMatrix_ setToolTip:RCSyncHelp(NO)];
     [calendarsSyncMatrix_ setTarget:self];
     [calendarsSyncMatrix_ setAction:@selector(syncSettingsChanged:)];
@@ -267,7 +269,7 @@
     [reset setToolTip:@"Remove the saved password. Sync preferences are preserved."];
     [reset setAutoresizingMask:NSViewMinXMargin | NSViewMaxYMargin];
     [[accountBox contentView] addSubview:reset];
-    [self addLabel:@"Sync options save automatically." frame:NSMakeRect(8, 20, 280, 20)];
+    [self addLabel:@"Cache downloads and DAV connections are independent." frame:NSMakeRect(8, 8, NSWidth(frame)-16, 20)];
     [accountButton_ setToolTip:@"Save the Apple ID and password. Leave the password blank to keep it."];
     [passwordField_ setToolTip:@"Use an app-specific password. Leave blank to keep the saved password."];
 
@@ -337,18 +339,11 @@
     int years = [history isKindOfClass:[NSNumber class]] ? [history intValue] : 2;
     [calendarHistoryPopup_ selectItemAtIndex:years >= 0 && years <= 2 ? years : 2];
   }
-  [contactsSyncMatrix_ selectCellAtRow:
-      [contactsSyncMode isEqualToString:@"TwoWay"] ? 2 :
-      ([contactsSyncMode isEqualToString:@"OneWay"] ||
-       (contactsSyncMode == nil &&
-        [[contacts objectForKey:@"Enabled"] boolValue])) ? 1 : 0
-                                  column:0];
-  [calendarsSyncMatrix_ selectCellAtRow:
-      [calendarsSyncMode isEqualToString:@"TwoWay"] ? 2 :
-      ([calendarsSyncMode isEqualToString:@"OneWay"] ||
-       (calendarsSyncMode == nil &&
-        [[contacts objectForKey:@"CalendarsEnabled"] boolValue])) ? 1 : 0
-                                   column:0];
+  NSArray *choices=RCSyncModeChoices();
+  NSUInteger contactRow=[choices indexOfObject:contactsSyncMode ?: @"Disabled"];
+  NSUInteger calendarRow=[choices indexOfObject:calendarsSyncMode ?: @"Disabled"];
+  [contactsSyncMatrix_ selectCellAtRow:contactRow==NSNotFound ? 0 : contactRow column:0];
+  [calendarsSyncMatrix_ selectCellAtRow:calendarRow==NSNotFound ? 0 : calendarRow column:0];
   [usernameField_ setStringValue:username ? username : @""];
   syncIntervalSeconds_ =
       [[contacts objectForKey:@"SyncIntervalSeconds"] longLongValue];
@@ -428,15 +423,18 @@
   NSDictionary *configuration=[RCConfiguration loadConfigurationWithError:&error];
   if(!configuration) { [self setError:error]; return NO; }
   NSDictionary *contacts=[RCConfiguration contactsConfigurationFromConfiguration:configuration];
-  NSString *contactsMode=[contactsSyncMatrix_ selectedRow]==2 ? @"TwoWay" : [contactsSyncMatrix_ selectedRow]==1 ? @"OneWay" : @"Disabled";
-  NSString *calendarsMode=[calendarsSyncMatrix_ selectedRow]==2 ? @"TwoWay" : [calendarsSyncMatrix_ selectedRow]==1 ? @"OneWay" : @"Disabled";
+  NSArray *choices=RCSyncModeChoices();
+  NSString *contactsMode=[choices objectAtIndex:[contactsSyncMatrix_ selectedRow]];
+  NSString *calendarsMode=[choices objectAtIndex:[calendarsSyncMatrix_ selectedRow]];
   if(![RCConfiguration saveContactsSyncMode:contactsMode calendarsSyncMode:calendarsMode
       username:[contacts objectForKey:@"Username"] ?: @"" syncInterval:syncIntervalSeconds_
       calendarHistoryYears:(int)[calendarHistoryPopup_ indexOfSelectedItem] error:&error]) {
     [self setError:error];
     /* Restore only options, preserving the account fields being edited. */
-    [contactsSyncMatrix_ selectCellAtRow:[[contacts objectForKey:@"ContactsSyncMode"] isEqual:@"TwoWay"] ? 2 : [[contacts objectForKey:@"ContactsSyncMode"] isEqual:@"OneWay"] ? 1 : 0 column:0];
-    [calendarsSyncMatrix_ selectCellAtRow:[[contacts objectForKey:@"CalendarsSyncMode"] isEqual:@"TwoWay"] ? 2 : [[contacts objectForKey:@"CalendarsSyncMode"] isEqual:@"OneWay"] ? 1 : 0 column:0];
+    NSUInteger cr=[choices indexOfObject:[contacts objectForKey:@"ContactsSyncMode"] ?: @"Disabled"];
+    NSUInteger er=[choices indexOfObject:[contacts objectForKey:@"CalendarsSyncMode"] ?: @"Disabled"];
+    [contactsSyncMatrix_ selectCellAtRow:cr==NSNotFound ? 0 : cr column:0];
+    [calendarsSyncMatrix_ selectCellAtRow:er==NSNotFound ? 0 : er column:0];
     [calendarHistoryPopup_ selectItemAtIndex:[[contacts objectForKey:@"CalendarHistoryYears"] intValue]];
     syncIntervalSeconds_=[[contacts objectForKey:@"SyncIntervalSeconds"] longLongValue];
     [intervalSlider_ setDoubleValue:syncIntervalSeconds_/60.0]; [self updateIntervalLabel];

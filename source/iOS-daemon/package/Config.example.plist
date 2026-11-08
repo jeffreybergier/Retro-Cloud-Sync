@@ -9,15 +9,22 @@
 		<key>CalendarHistoryYears</key>
 		<integer>2</integer>
 		<key>CalendarsSyncMode</key>
-		<string>OneWay</string>
+		<string>Disabled</string>
 		<key>ContactsSyncMode</key>
-		<string>OneWay</string>
+		<string>Disabled</string>
 		<key>ServiceURL</key>
 		<string>https://contacts.icloud.com</string>
 		<key>SyncIntervalSeconds</key>
 		<integer>3600</integer>
 		<key>Username</key>
-		<string>replace-with-your-apple-account</string>
+		<string></string>
+	</dict>
+	<key>DAVProxy</key>
+	<dict>
+		<key>ContactsEnabled</key><false/>
+		<key>CalendarsEnabled</key><false/>
+		<key>ContactsPort</key><integer>8843</integer>
+		<key>CalendarsPort</key><integer>8844</integer>
 	</dict>
 	<key>MailProxy</key>
 	<dict>

@@ -6,7 +6,7 @@
 #import <AppKit/AppKit.h>
 
 @class DaemonStatusView;
-@class MailServerView;
+@class ConnectionsView;
 @class ContactsView;
 @class DaemonLogView;
 
@@ -17,7 +17,7 @@
 {
  @private
   DaemonStatusView *daemonStatusView_;
-  MailServerView *mailServerView_;
+  ConnectionsView *mailServerView_;
   ContactsView *contactsView_;
   DaemonLogView *daemonLogView_;
   NSToolbar *toolbar_;

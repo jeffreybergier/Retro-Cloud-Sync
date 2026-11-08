@@ -13,9 +13,10 @@ RetroCloudShared_SOURCES = $(wildcard ../shared/*.c)
 RetroCloudShared_CORE = static
 RetroCloudShared_DEPENDENCIES = libical libvc
 rCloud_TYPE = app
-rCloud_SOURCES = $(wildcard *.m) ../shared/RCICloudCredentials.m
+rCloud_SOURCES = $(wildcard *.m) ../shared/RCICloudCredentials.m ../shared/RCDAVSettings.m
 rCloud_DEPS = RetroCloudShared
 rCloud_COCOA = static
+rCloud_CORE = static
 rCloud_DEPENDENCIES = libvc
 rCloud_PLIST = Resources/Info.plist
 rCloud_RESOURCES = $(filter-out Resources/Info.plist,$(wildcard Resources/*)) $(ALTIVECCORE_DIR)/lib/cacert.pem
@@ -23,16 +24,19 @@ rCloud_RESOURCE_MAP = $(LIBICAL_PREPARED)/zoneinfo=zoneinfo $(LIBICAL_SOURCE)/LI
 rCloud_INPUTS = $(DEPENDENCY_ROOT)/libical-source.stamp
 rCloud_RESOURCE_EXCLUDES = zoneinfo/CMakeLists.txt zoneinfo/zones.h
 rCloud_EMBED = rcloudd
-rCloud_LDFLAGS = -framework AppKit -framework CoreServices -framework ApplicationServices -framework Security -lobjc
+rCloud_LDFLAGS = -framework AppKit -framework CoreServices -framework ApplicationServices -framework Security -framework SystemConfiguration -lxml2 -lobjc
 rcloudd_TYPE = daemon
-rcloudd_SOURCES = ../shared/RCICloudCredentials.m $(wildcard ../macOS-daemon/*.m) ../macOS-daemon/RCMailProxy.c
+# Historical AddressBook/EventKit adapters remain available to explicit test
+# and recovery tools, but are not compiled into the production daemon.
+NATIVE_STORE_SOURCES = $(addprefix ../macOS-daemon/,RCMacNativeBackend.m RCMacNativeStore.m RCNativeSystemStore.m RCNativeCalendarRecovery.m)
+rcloudd_SOURCES = ../shared/RCICloudCredentials.m ../shared/RCDAVSettings.m $(filter-out $(NATIVE_STORE_SOURCES),$(wildcard ../macOS-daemon/*.m)) ../macOS-daemon/RCMailProxy.c
 rcloudd_DEPS = RetroCloudShared
 rcloudd_CORE = static
 rcloudd_COCOA = static
 rcloudd_DEPENDENCIES = libical libvc
 rcloudd_INPUTS = ../macOS-daemon/Info.plist
 rcloudd_LDFLAGS = -framework Foundation -framework CoreFoundation -framework SystemConfiguration -framework Security -framework SyncServices -lxml2 -lobjc -Wl,-sectcreate,__TEXT,__info_plist,../macOS-daemon/Info.plist
-rcloudd_LDFLAGS_x86_64 = -framework AddressBook -weak_framework EventKit -framework CoreServices
+rcloudd_LDFLAGS_x86_64 = -framework CoreServices
 rcloudd_LDFLAGS_arm64 = $(rcloudd_LDFLAGS_x86_64)
 rcloudd_FLAGS_x86_64 = -fblocks
 rcloudd_FLAGS_arm64 = -fblocks

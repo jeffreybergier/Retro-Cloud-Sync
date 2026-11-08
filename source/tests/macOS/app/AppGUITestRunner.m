@@ -4,6 +4,7 @@
 //
 
 #import "AppGUITestRunner.h"
+#include "RCSyncMode.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -33,6 +34,7 @@ static NSString * const kRCTestDaemonName = @"rcloudd";
 - (BOOL)runTaskAtPath:(NSString *)path arguments:(NSArray *)arguments;
 - (BOOL)replaceTextInField:(AXUIElementRef)field withString:(NSString *)string;
 - (BOOL)testMailFieldValidationAtPath:(NSString *)path;
+- (BOOL)selectConnectionsSection:(NSString *)name;
 - (BOOL)setMailFieldsWithIMAPLocalPort:(NSString *)imapLocalPort
                             imapServer:(NSString *)imapServer
                         imapServerPort:(NSString *)imapServerPort
@@ -57,13 +59,15 @@ static NSString * const kRCTestDaemonName = @"rcloudd";
 - (BOOL)waitForWindowWithTimeout:(NSTimeInterval)timeout;
 @end
 
+static AXError lastAXFailure;
 static CFTypeRef CopyAXAttribute(AXUIElementRef element,
                                  CFStringRef attribute)
 {
   CFTypeRef value = NULL;
 
-  if (AXUIElementCopyAttributeValue(element, attribute, &value) !=
-      kAXErrorSuccess) {
+  AXError error=AXUIElementCopyAttributeValue(element,attribute,&value);
+  if (error!=kAXErrorSuccess) {
+    if (error!=kAXErrorNoValue && error!=kAXErrorAttributeUnsupported) lastAXFailure=error;
     return NULL;
   }
   return value;
@@ -212,7 +216,7 @@ static BOOL ConfigurationMatches(NSString *path,
   if(!originalConfigurationData && ![fileManager fileExistsAtPath:configurationPath]) {
     NSDictionary *fixture=[NSDictionary dictionaryWithContentsOfFile:@"Fixture.plist"];
     if(![fileManager fileExistsAtPath:supportDirectory])
-      [fileManager createDirectoryAtPath:supportDirectory attributes:nil];
+      [fileManager createDirectoryAtPath:supportDirectory attributes:[NSDictionary dictionary]];
     if(!fixture || ![fixture writeToFile:configurationPath atomically:YES]) {
       PrintFail(@"Could not create isolated first-run fixture"); goto cleanup;
     }
@@ -315,6 +319,36 @@ static BOOL ConfigurationMatches(NSString *path,
     goto cleanup;
   }
   PrintPass(@"Invalid Mail drafts are rejected by Save without changing disk");
+
+  if (![self selectConnectionsSection:@"Contacts & Calendars (DAV)"]) goto cleanup;
+  {
+    NSMutableArray *fields=[NSMutableArray array]; unsigned int i;
+    [self collectElementsWithRole:kAXTextFieldRole inElement:windowElement_ depth:0 results:fields];
+    if ([fields count]!=2) { PrintFail(@"Missing DAV port fields"); goto cleanup; }
+    for (i=0; i<2; i++) {
+      CFTypeRef value=CopyAXAttribute((AXUIElementRef)[fields objectAtIndex:i],kAXValueAttribute);
+      BOOL plain=value && ([(id)value isEqual:@"8843"] || [(id)value isEqual:@"8844"]);
+      if (value) CFRelease(value);
+      if (!plain) { PrintFail(@"DAV ports must be ungrouped decimal text"); goto cleanup; }
+    }
+  }
+  if (![self pressControlNamed:@"Save DAV" segment:0]) {
+    PrintFail(@"DAV connections pane could not be opened/saved"); goto cleanup;
+  }
+  {
+    NSDictionary *dav=[[NSDictionary dictionaryWithContentsOfFile:configurationPath] objectForKey:@"DAVProxy"];
+    if ([[dav objectForKey:@"ContactsEnabled"] boolValue] || [[dav objectForKey:@"CalendarsEnabled"] boolValue] ||
+        [[dav objectForKey:@"ContactsPort"] intValue]!=8843 || [[dav objectForKey:@"CalendarsPort"] intValue]!=8844) {
+      PrintFail(@"Disabled DAV defaults were not preserved"); goto cleanup;
+    }
+    AXUIElementRef copy=[self findElementNamed:@"Copy Local Password" inElement:windowElement_ depth:0];
+    AXUIElementRef setup=[self findElementNamed:@"Setup Instructions…" inElement:windowElement_ depth:0];
+    BOOL found=copy && setup; if (copy) CFRelease(copy); if (setup) CFRelease(setup);
+    if (!found) { PrintFail(@"DAV account setup controls are missing"); goto cleanup; }
+  }
+  [self captureScreenshotNamed:@"dav-connections.png"];
+  if (![self selectConnectionsSection:@"Mail"]) goto cleanup;
+  PrintPass(@"DAV setup controls and independently disabled proxy defaults are present");
   mailSettingsChanged = NO;
   if (![self pressControlNamed:@"Sync" segment:0] ||
       ![self waitForElementNamed:@"iCloud Account" timeout:5.0] ||
@@ -324,15 +358,12 @@ static BOOL ConfigurationMatches(NSString *path,
       ![self waitForElementNamed:@"Apple ID:" timeout:5.0] ||
       ![self waitForElementNamed:@"Password:" timeout:5.0] ||
       ![self waitForElementNamed:@"Disabled" timeout:5.0] ||
-      ![self waitForElementNamed:
-          @"1-way Sync: iCloud → Address Book" timeout:5.0] ||
-      ![self waitForElementNamed:
-          @"2-way Sync: iCloud ↔ Address Book"
-          timeout:5.0] ||
-      ![self waitForElementNamed:@"1-way Sync: iCloud → iCal"
-          timeout:5.0] ||
-      ![self waitForElementNamed:
-          @"2-way Sync: iCloud ↔ iCal" timeout:5.0]) {
+      ![self waitForElementNamed:@"Cache only" timeout:5.0] ||
+      (RCSyncServicesSupported() &&
+       (![self waitForElementNamed:@"1-way Sync: iCloud → Address Book" timeout:5.0] ||
+        ![self waitForElementNamed:@"2-way Sync: iCloud ↔ Address Book" timeout:5.0] ||
+        ![self waitForElementNamed:@"1-way Sync: iCloud → iCal" timeout:5.0] ||
+        ![self waitForElementNamed:@"2-way Sync: iCloud ↔ iCal" timeout:5.0]))) {
     PrintFail(@"Could not open or inspect the Sync preferences panel");
     goto cleanup;
   }
@@ -446,11 +477,11 @@ static BOOL ConfigurationMatches(NSString *path,
     if ([[contacts objectForKey:@"Username"] isEqualToString:@""] &&
         [[contacts objectForKey:@"ContactsSyncMode"]
             isEqualToString:@"Disabled"]) {
-      if(![self pressControlNamed:@"1-way Sync: iCloud → Address Book" segment:0]) goto cleanup;
+      if(![self pressControlNamed:@"Cache only" segment:0]) goto cleanup;
       if(![self pressControlNamed:@"Status" segment:0] || ![self pressControlNamed:@"Sync" segment:0]) goto cleanup;
       usleep(100000);
       NSDictionary *current=[NSDictionary dictionaryWithContentsOfFile:configurationPath];
-      if(![[[current objectForKey:@"Contacts"] objectForKey:@"ContactsSyncMode"] isEqual:@"OneWay"]) {
+      if(![[[current objectForKey:@"Contacts"] objectForKey:@"ContactsSyncMode"] isEqual:@"CacheOnly"]) {
         PrintFail(@"Sync mode must save immediately"); goto cleanup;
       }
       if(![[[current objectForKey:@"Contacts"] objectForKey:@"Username"] isEqual:@""]) {
@@ -548,17 +579,28 @@ static BOOL ConfigurationMatches(NSString *path,
       @"SMTP listener accepts connections on 127.0.0.1:%u",
       (unsigned int)smtpPort]);
 
-  if(![self pressControlNamed:@"Mail" segment:0] ||
-      ![self setMailFieldsWithIMAPLocalPort:@"2143" imapServer:@"127.0.0.1" imapServerPort:@"9"
-          smtpLocalPort:@"2587" smtpServer:@"127.0.0.1" smtpServerPort:@"9"] ||
-      ![self waitForListenerOnPort:2143 timeout:15.0] || ![self waitForListenerOnPort:2587 timeout:15.0] ||
+  if(![self pressControlNamed:@"Mail" segment:0]) {
+    PrintFail(@"Could not return to Connections while running"); goto cleanup;
+  }
+  if(![self setMailFieldsWithIMAPLocalPort:@"2143" imapServer:@"127.0.0.1" imapServerPort:@"9"
+          smtpLocalPort:@"2587" smtpServer:@"127.0.0.1" smtpServerPort:@"9"]) {
+    PrintFail(@"Could not edit/save running Mail fields"); goto cleanup;
+  }
+  if(![self waitForListenerOnPort:2143 timeout:15.0] || ![self waitForListenerOnPort:2587 timeout:15.0] ||
       ![self waitForListenerOnPort:1143 available:NO timeout:15.0] || ![self waitForListenerOnPort:1587 available:NO timeout:15.0]) {
     PrintFail(@"Mail Save did not replace the running proxy listeners"); goto cleanup;
   }
-  if(![self pressControlNamed:@"Status" segment:0] || ![self pressControlNamed:@"Enable Mail proxy" segment:0] ||
-      ![self waitForDaemonRunning:YES timeout:15.0] || ![self waitForListenerOnPort:2143 available:NO timeout:15.0] ||
-      ![self waitForListenerOnPort:2587 available:NO timeout:15.0]) {
-    PrintFail(@"Mail disable must close listeners while leaving the daemon running"); goto cleanup;
+  {
+    BOOL pane=[self pressControlNamed:@"Status" segment:0];
+    BOOL toggle=pane && [self pressControlNamed:@"Enable Mail proxy" segment:0];
+    BOOL running=toggle && [self waitForDaemonRunning:YES timeout:15.0];
+    BOOL imap=running && [self waitForListenerOnPort:2143 available:NO timeout:15.0];
+    BOOL smtp=imap && [self waitForListenerOnPort:2587 available:NO timeout:15.0];
+    if (!smtp) {
+      PrintFail([NSString stringWithFormat:@"Mail disable: pane=%d toggle=%d daemon=%d imapClosed=%d smtpClosed=%d appRunning=%d",
+          pane,toggle,running,imap,smtp,[applicationTask_ isRunning]]);
+      goto cleanup;
+    }
   }
   if(![self pressControlNamed:@"Enable Mail proxy" segment:0] ||
       ![self pressControlNamed:@"Mail" segment:0] ||
@@ -601,6 +643,7 @@ cleanup:
                            smtpServerPort:@"587"];
   }
   if (!succeeded) {
+    PrintFail([NSString stringWithFormat:@"Last AX transport error: %d",(int)lastAXFailure]);
     [self captureScreenshotNamed:@"failure.png"];
     [self dumpElement:windowElement_ depth:0];
     [self pressControlNamed:@"Status" segment:0];
@@ -879,12 +922,32 @@ cleanup:
   return YES;
 }
 
+- (BOOL)selectConnectionsSection:(NSString *)name;
+{
+  AXUIElementRef popup=[self findElementWithRole:kAXPopUpButtonRole inElement:windowElement_ depth:0];
+  if (!popup) return NO;
+  AXUIElementPerformAction(popup,kAXPressAction); usleep(200000);
+  AXUIElementRef item=[self findElementNamed:name inElement:popup depth:0];
+  BOOL result=NO;
+  if (item) {
+    AXError error=AXUIElementPerformAction(item,kAXPressAction);
+    result=error==kAXErrorSuccess || error==kAXErrorCannotComplete;
+    CFRelease(item);
+  }
+  CFRelease(popup); usleep(200000); return result;
+}
 - (BOOL)pressControlNamed:(NSString *)name segment:(NSInteger)segment;
 {
-  AXUIElementRef control = [self findElementNamed:name
-                                        inElement:windowElement_
-                                            depth:0];
-  if(control==NULL) control=[self findElementNamed:name inElement:applicationElement_ depth:0];
+  /* Keep the historical test scenarios while using the new pane/control labels. */
+  if ([name isEqual:@"Mail"]) name=@"Connections";
+  if ([name isEqual:@"Enable daemon"]) name=@"Enable rCloud";
+  AXUIElementRef control=NULL;
+  NSDate *lookupDeadline=[NSDate dateWithTimeIntervalSinceNow:10.0];
+  do {
+    control=[self findElementNamed:name inElement:windowElement_ depth:0];
+    if (!control) control=[self findElementNamed:name inElement:applicationElement_ depth:0];
+    if (!control) usleep(100000);
+  } while (!control && [lookupDeadline timeIntervalSinceNow]>0);
   AXError error;
 
   if (control != NULL) {
@@ -1122,16 +1185,23 @@ cleanup:
       smtpLocalPort, smtpServer, smtpServerPort, nil];
   unsigned int index;
 
-  [self collectElementsWithRole:kAXTextFieldRole
-                      inElement:windowElement_
-                          depth:0
-                        results:fields];
+  /* AXPress may acknowledge a toolbar action before Mavericks has replaced
+     its accessible children. Wait for the pane, without clicking twice. */
+  NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:10.0];
+  do {
+    [fields removeAllObjects];
+    [self collectElementsWithRole:kAXTextFieldRole inElement:windowElement_ depth:0 results:fields];
+    if ([fields count]==[values count]) break;
+    usleep(100000);
+  } while ([deadline timeIntervalSinceNow]>0);
   if ([fields count] != [values count]) {
+    PrintFail([NSString stringWithFormat:@"Mail pane field count: %lu",(unsigned long)[fields count]]);
     return NO;
   }
   for (index = 0; index < [values count]; index++) {
     if (![self replaceTextInField:(AXUIElementRef)[fields objectAtIndex:index]
                        withString:[values objectAtIndex:index]]) {
+      PrintFail([NSString stringWithFormat:@"Could not edit Mail field %u (app running=%d)",index,[applicationTask_ isRunning]]);
       return NO;
     }
   }
@@ -1229,12 +1299,16 @@ cleanup:
   NSString *details = [NSString stringWithFormat:@"Status\n%@", status];
 
   while ([deadline timeIntervalSinceNow] > 0.0) {
-    AXUIElementRef element = [self findElementNamed:details
-                                         inElement:windowElement_
-                                             depth:0];
-    if (element != NULL) {
-      CFRelease(element);
-      return YES;
+    NSMutableArray *labels=[NSMutableArray array];
+    [self collectElementsWithRole:kAXStaticTextRole inElement:windowElement_ depth:0 results:labels];
+    NSEnumerator *enumerator=[labels objectEnumerator]; id label;
+    while ((label=[enumerator nextObject])) {
+      CFTypeRef raw=CopyAXAttribute((AXUIElementRef)label,kAXValueAttribute);
+      BOOL matches=raw && CFGetTypeID(raw)==CFStringGetTypeID() &&
+          ([(NSString *)raw isEqual:details] ||
+           [(NSString *)raw hasPrefix:[details stringByAppendingString:@"\n"]]);
+      if (raw) CFRelease(raw);
+      if (matches) return YES;
     }
     usleep(250000);
   }

@@ -8,6 +8,7 @@
 #import "RCConfiguration.h"
 #import "RCServiceController.h"
 #import "RCSettingsPresentation.h"
+#import "RCDAVSettings.h"
 
 @interface MailServerView (Private)
 - (NSTextField *)newEditableFieldWithFrame:(NSRect)frame
@@ -304,6 +305,8 @@ autoresizingMask:NSViewMinXMargin | NSViewMinYMargin];
   mailProxy = [NSDictionary dictionaryWithObjectsAndKeys:
       imap, @"IMAP", smtp, @"SMTP",
       [NSNumber numberWithBool:!enabled || [enabled boolValue]], @"Enabled", nil];
+  errorMessage=RCDAVSettingsError(RCDAVSettings(latest),mailProxy);
+  if (errorMessage) { [self showError:errorMessage]; return; }
   if (![RCConfiguration saveMailProxy:mailProxy error:&errorMessage]) {
     [self showError:errorMessage];
     return;

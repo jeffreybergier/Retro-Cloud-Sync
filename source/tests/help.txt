@@ -14,11 +14,15 @@ Run offline host tests:
   make test-host-writes                  Write recovery, field preservation and local TLS tests
   make test-host-sync                    DAV tokens, pagination, recovery and calendar windows
   make test-host-policies                Photos, status, connections, fields and receipts
+  make test-host-dav-proxy               Isolated DAV routing, HTTP/TLS and proxy integration
   make test-host-calendar-projection     Finite recurrence and custom timezone projection
 
 Build Mac tools without running them (PPC/i386):
   make build-mac-tests                   All normal Mac test tools and fixtures
-  make build-mac-app-tests               App GUI harness
+  make build-mac-app-tests               App GUI harness (build macOS-release separately)
+  make build-mac-cache-tests             Real worker, synthetic cache-only regression
+  make build-mac-dav-tests               Native loopback DAV/TLS fixture tools
+  make build-ios-ui-tests                Cross-build UIKit test app; no device run
   make build-mac-logging-tests           NSLog and mail diagnostic harness
   make build-mac-network-tests           Standalone HTTPS test
   make build-mac-contacts-syncservices-tests

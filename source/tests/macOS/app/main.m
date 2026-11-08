@@ -53,11 +53,19 @@ int main(int argc, char *argv[])
   }
   if (!AXAPIEnabled()) {
     fprintf(stderr,
-            "[SETUP] Accessibility API is disabled; enable access for "
+            "[SKIP] Accessibility API is disabled; enable access for "
             "assistive devices\n");
     [pool release];
-    return 2;
+    return 77;
   }
+#if defined(__LP64__)
+  /* The global legacy switch does not establish per-process TCC permission. */
+  if (!AXIsProcessTrusted()) {
+    fprintf(stderr,"[SKIP] Grant Accessibility permission to this exact staged "
+        "test runner, then rerun it. No privacy settings were changed.\n");
+    [pool release]; return 77;
+  }
+#endif
 
   runner = [[[AppGUITestRunner alloc]
       initWithApplicationPath:applicationPath
@@ -69,6 +77,10 @@ int main(int argc, char *argv[])
     succeeded = [runner runTests];
   }
 
+  BOOL permissionLost=NO;
+#if defined(__LP64__)
+  permissionLost=!succeeded && !AXIsProcessTrusted();
+#endif
   [pool release];
-  return succeeded ? 0 : 1;
+  return permissionLost ? 77 : (succeeded ? 0 : 1);
 }

@@ -65,6 +65,26 @@ int RCStatusTests(void)
   RCStatusStart(config,configuration); CHECK([[Read(path) objectForKey:@"LastSuccess"] isEqual:last]);
   [settings setObject:@"second" forKey:@"Username"]; RCStatusStart(config,configuration);
   CHECK(![Read(path) objectForKey:@"LastSuccess"]);
+  [settings setObject:@"CacheOnly" forKey:@"ContactsSyncMode"];
+  RCStatusStart(config,configuration);
+  CHECK([[Read(path) objectForKey:@"Mode"] isEqual:@"CacheOnly"]);
+  RCStatusCacheFinish(@"Contacts",NO);
+  CHECK(![Read(path) objectForKey:@"LastCacheSuccess"]);
+  RCStatusPhase(@"Contacts",@"Waiting"); RCStatusCacheFinish(@"Contacts",YES);
+  CHECK([[Read(path) objectForKey:@"Phase"] isEqual:@"Cached"]);
+  CHECK([Read(path) objectForKey:@"LastCacheSuccess"]);
+  CHECK(![Read(path) objectForKey:@"LastSuccess"]);
+  CHECK([RCStatusText(Read(path),YES) isEqual:@"Cache refreshed — system apps unchanged"]);
+  NSDate *cacheLast=[Read(path) objectForKey:@"LastCacheSuccess"];
+  RCStatusPhase(@"Contacts",@"Waiting"); RCStatusFailure(@"Contacts",@"Download");
+  RCStatusCacheFinish(@"Contacts",YES);
+  CHECK([[Read(path) objectForKey:@"LastCacheSuccess"] isEqual:cacheLast]);
+  CHECK([[Read(path) objectForKey:@"Phase"] isEqual:@"Error"]);
+  [settings setObject:@"TwoWay" forKey:@"ContactsSyncMode"]; RCStatusStart(config,configuration);
+  CHECK(![Read(path) objectForKey:@"LastSuccess"]);
+  CHECK([[Read(path) objectForKey:@"LastCacheSuccess"] isEqual:cacheLast]);
+  RCStatusProxy(@"CardDAVProxy",@"Listening",207);
+  CHECK([RCDAVStatusText([NSDictionary dictionaryWithContentsOfFile:path],NO) rangeOfString:@"207"].location!=NSNotFound);
   struct stat st; CHECK(stat([path fileSystemRepresentation],&st)==0 && (st.st_mode&0777)==0600);
   /* A broken optional table must not report success. */
   CHECK(sqlite3_exec(j.db,"DROP TABLE two_way_attention; CREATE TABLE two_way_attention(broken INTEGER)",NULL,NULL,NULL)==SQLITE_OK);

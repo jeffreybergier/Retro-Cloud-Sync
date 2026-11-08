@@ -1,5 +1,11 @@
 # Calendar date overflow and explicit local restoration
 
+**Historical adapter/recovery notes:** production publication now uses Sync
+Services only on Mac OS X 10.4–10.6. EventKit adapters are retained in explicit
+native-test/recovery tools, not ordinary Mac/iOS app builds. Cache-only downloads
+and the DAV proxy do not run these native import/repair paths. The historical
+results below are not validation of the new native-DAV account architecture.
+
 On OS X 10.9.5, EventKit persists a recurrence end as signed 32-bit seconds
 from 2001-01-01. A disposable native test verified that 2147483647 survives a
 fresh store read, while 2147483648 and a 2099 end date return -2147483648
@@ -84,8 +90,11 @@ an export of every local EventKit occurrence or exception. Explicit restoration
 may discard local-only changes to the selected series and must never run as
 an automatic response to a sync warning.
 
-On iOS, run the installed executable as `mobile` after unloading its launchd
-job. `--restore-calendars DATABASE NEW_BACKUP ROOT [ROOT ...]` uses the same
+The following historical iOS procedure requires an explicitly built
+`RCIOS_NATIVE_TESTS` native-test/recovery executable (`make build-ios-native-tests`),
+not the ordinary installed production executable. Deploy only with explicit
+user authorization and the project's native test/deployment procedure. Run as
+`mobile` after unloading the launchd job. `--restore-calendars DATABASE NEW_BACKUP ROOT [ROOT ...]` uses the same
 ownership, pending-write and native-publication checks as the Mac tool. It
 refuses a live daemon PID recorded in the adjacent Status.plist and creates a
 new private SQLite backup before changing selected local events. Restart the

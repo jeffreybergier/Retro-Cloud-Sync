@@ -58,10 +58,11 @@ static NSAttributedString *RCStatusRows(NSArray *rows)
   return text;
 }
 static NSAttributedString *RCStatusDetails(NSString *message, NSString *last,
-                                          NSString *heading, NSString *detail)
+                                          NSString *heading, NSString *detail,
+                                          BOOL cache)
 {
   return RCStatusRows([NSArray arrayWithObjects:@"Status",message,
-      @"Last successful sync",last,heading,detail,nil]);
+      cache ? @"Last successful cache refresh" : @"Last successful sync",last,heading,detail,nil]);
 }
 static NSImage *RCStatusIcon(NSString *severity, BOOL paused, CGFloat scale)
 {
@@ -96,7 +97,7 @@ static NSString *RCStatusDate(id value)
     NSBox *serviceBox;
     NSButton *serviceButton;
     const float boxHeight = 142;
-    const float buttonWidth = 160;
+    const float buttonWidth = 190;
     NSRect boxFrame = NSMakeRect(8,NSHeight(frame)-8-boxHeight,
                                 NSWidth(frame)-16,boxHeight);
     serviceController_ = [[RCServiceController alloc] init];
@@ -112,12 +113,12 @@ static NSString *RCStatusDate(id value)
     [serviceIcon_ setAutoresizingMask:NSViewMinYMargin];
     [content addSubview:serviceIcon_];
     statusLabel_ = [RCStatusLabel(content,
-        NSMakeRect(36,76,width-42-buttonWidth-4,38)) retain];
+        NSMakeRect(36,4,width-42-buttonWidth-4,110)) retain];
     [self setServiceStatus:@"Stopped" severity:@"yellow" paused:YES];
 
     serviceButton = [[NSButton alloc]
         initWithFrame:NSMakeRect(width-6-buttonWidth,82,buttonWidth,26)];
-    [serviceButton setTitle:@"Enable daemon"];
+    [serviceButton setTitle:@"Enable rCloud"];
     [serviceButton setButtonType:NSSwitchButton];
     [serviceButton setTarget:self];
     [serviceButton setAction:@selector(serviceButtonClicked:)];
@@ -126,7 +127,8 @@ static NSString *RCStatusDate(id value)
     serviceButton_ = serviceButton;
     mailButton_=[[NSButton alloc] initWithFrame:NSMakeRect(width-6-buttonWidth,50,buttonWidth,26)];
     syncButton_=[[NSButton alloc] initWithFrame:NSMakeRect(width-6-buttonWidth,18,buttonWidth,26)];
-    [mailButton_ setTitle:@"Enable Mail proxy"]; [syncButton_ setTitle:@"Enable Sync"];
+    [mailButton_ setTitle:@"Enable Mail proxy"];
+    [syncButton_ setTitle:RCSyncServicesSupported() ? @"Enable Sync" : @"Enable cache downloads"];
     NSButton *buttons[]={mailButton_,syncButton_};
     int controlIndex;
     for(controlIndex=0;controlIndex<2;controlIndex++) {
@@ -295,8 +297,12 @@ static NSString *RCStatusDate(id value)
 - (void)setServiceStatus:(NSString *)message severity:(NSString *)severity
                   paused:(BOOL)paused;
 {
+  NSString *path=[[[RCConfiguration configurationPath] stringByDeletingLastPathComponent]
+      stringByAppendingPathComponent:@"Status.plist"];
+  NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
   NSAttributedString *details = RCStatusRows(
-      [NSArray arrayWithObjects:@"Status",message,nil]);
+      [NSArray arrayWithObjects:@"Status",message,@"CardDAV",RCDAVStatusText(snapshot,NO),
+          @"CalDAV",RCDAVStatusText(snapshot,YES),nil]);
   [statusLabel_ setAttributedStringValue:details];
   [statusLabel_ setToolTip:[details string]];
   [serviceIcon_ setImage:RCStatusIcon(severity,paused,RCWindowBackingScale([self window]))];
@@ -317,7 +323,8 @@ static NSString *RCStatusDate(id value)
     NSString *message=RCStatusText(s,live);
     [syncIcon_[i] setImage:RCStatusIcon(live && !disabled ? [s objectForKey:@"Severity"] : @"yellow",!live || disabled,RCWindowBackingScale([self window]))];
     id next=[s objectForKey:@"NextAttempt"]; long pending=[[s objectForKey:@"PendingCount"] longValue];
-    NSString *heading=code ? @"Next retry" : @"Next sync";
+    BOOL cache=RCStatusIsCache(s);
+    NSString *heading=code ? @"Next retry" : cache ? @"Next download" : @"Next sync";
     NSString *detail=disabled ? @"Disabled" : !live ? @"Not scheduled" : @"Waiting for schedule";
     if(live && !disabled && [next isKindOfClass:[NSDate class]])
       detail=RCStatusDate(next);
@@ -327,8 +334,9 @@ static NSString *RCStatusDate(id value)
     }
     NSString *progress=[s objectForKey:@"Progress"];
     if(live && [progress length]) { heading=@"Progress"; detail=progress; }
+    id last=[s objectForKey:cache ? @"LastCacheSuccess" : @"LastSuccess"];
     NSAttributedString *details=RCStatusDetails(message,
-        RCStatusDate([s objectForKey:@"LastSuccess"]),heading,detail);
+        last ? RCStatusDate(last) : cache ? @"Not yet downloaded" : @"Not yet synced",heading,detail,cache);
     [syncDetails_[i] setAttributedStringValue:details];
     [syncDetails_[i] setToolTip:[details string]];
   }

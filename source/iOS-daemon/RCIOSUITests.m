@@ -22,9 +22,9 @@ void RCIOSRunUITests(UIWindow *window) {
     UITabBarController *tabs=(UITabBarController *)[window rootViewController];
     NSCAssert([tabs isKindOfClass:[UITabBarController class]], @"Standard tab navigation");
     NSCAssert([[[tabs tabBar] items] count]==4, @"Four panes");
-    NSArray *titles=@[@"Status",@"Mail",@"Sync",@"Log"];
+    NSArray *titles=@[@"Status",@"Connections",@"Sync",@"Log"];
     for(NSUInteger n=0;n<4;n++) NSCAssert([[[[[tabs tabBar] items] objectAtIndex:n] title] isEqual:[titles objectAtIndex:n]], @"Mac pane order and labels");
-    [checks addObject:@"Mac pane order: Status, Mail, Sync, Log"];
+    [checks addObject:@"Mac pane order: Status, Connections, Sync, Log"];
     UINavigationController *navigation=(UINavigationController *)[tabs selectedViewController];
     RCIOSSettings *root=(RCIOSSettings *)[navigation topViewController];
     NSCAssert([root isKindOfClass:[UITableViewController class]], @"Root table");
@@ -67,7 +67,7 @@ void RCIOSRunUITests(UIWindow *window) {
     }
     NSCAssert(![[form navigationItem] rightBarButtonItem] && ![[form navigationItem] leftBarButtonItem], @"Account actions belong inside the form");
     NSDictionary *automatic=[NSDictionary dictionaryWithContentsOfFile:RCIOSConfigPath()];
-    NSCAssert([[[automatic objectForKey:@"Contacts"] objectForKey:@"ContactsSyncMode"] isEqual:@"OneWay"], @"Mode saved without Save Account");
+    NSCAssert([[[automatic objectForKey:@"Contacts"] objectForKey:@"ContactsSyncMode"] isEqual:@"CacheOnly"], @"Cache-only mode saved without Save Account");
     NSCAssert([[[automatic objectForKey:@"Contacts"] objectForKey:@"Username"] isEqual:@""], @"Options must not save an account draft");
     UISlider *interval=[form valueForKey:@"intervalSlider_"];
     [interval setValue:17.6]; [interval sendActionsForControlEvents:UIControlEventValueChanged];

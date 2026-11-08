@@ -80,14 +80,16 @@ static id<RCNativeStore> ContractFactory(RCTwoWayContext *context,RCError *failu
   if(ready!=SQLITE_OK || backendMode==0) { RCErrorSet(failure,1,"Factory unavailable"); return nil; }
   return [[RCContractStore alloc] initWithContext:context];
 }
+#include "RCSyncMode.h"
 static void NativeBackendContractTests(void)
 {
   CHECK([RCRecordEntityNameKey isEqual:ISyncRecordEntityNameKey]);
   CHECK(!RCUsesNativeStoresForVersion(10,8));
   CHECK(RCUsesNativeStoresForVersion(10,9));
   CHECK(RCUsesNativeStoresForVersion(11,0));
-  CHECK(!strcmp(RCCurrentSyncBackend()->name,RCUsesNativeStores() ?
-      "mac-addressbook-eventkit" : "mac-syncservices"));
+  if (RCSyncServicesSupported()) CHECK(RCCurrentSyncBackend() &&
+      !strcmp(RCCurrentSyncBackend()->name,"mac-syncservices"));
+  else CHECK(RCCurrentSyncBackend()==NULL);
   sqlite3 *db=NULL; CHECK(sqlite3_open(":memory:",&db)==SQLITE_OK);
   @try {
     RCTwoWayContext context; memset(&context,0,sizeof(context));

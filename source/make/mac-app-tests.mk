@@ -15,8 +15,8 @@ TEST_LINK_FLAGS := -framework AppKit -framework ApplicationServices \
 test-config: validate-build $(TEST_OUTPUT)
 
 $(TEST_OUTPUT): $(TEST_INTERMEDIATES)/ppc.bin \
-		$(TEST_INTERMEDIATES)/i386.bin
-	@echo " [3/3] Merging test harness universal binary (ppc, i386)..."
+		$(TEST_INTERMEDIATES)/i386.bin $(TEST_INTERMEDIATES)/x86_64.bin
+	@echo " Merging test harness universal binary (ppc, i386, x86_64)..."
 	@mkdir -p "$(dir $@)"
 	@$(LIPO) -create $^ -output "$@"
 
@@ -29,6 +29,11 @@ $(TEST_INTERMEDIATES)/i386.bin: $(TEST_I386_OBJECTS)
 	@echo "  > linking test harness i386 binary"
 	@MACOSX_DEPLOYMENT_TARGET=$(MACOSX_DEPLOYMENT_TARGET) $(I386_CC) \
 		-arch i386 -isysroot "$(SDK)" $^ $(TEST_LINK_FLAGS) -o "$@"
+
+$(TEST_INTERMEDIATES)/x86_64.bin: $(TEST_SOURCE_PATHS) $(TEST_SOURCE_ROOT)/AppGUITestRunner.h $(SHARED_SOURCE_ROOT)/RCSyncMode.h
+	@mkdir -p "$(dir $@)"
+	$(MODERN_x86_64_CC) $(MODERN_x86_64_FLAGS) -Wno-deprecated-declarations -Wno-semicolon-before-method-body \
+	  $(TEST_SOURCE_PATHS) -framework AppKit -framework ApplicationServices -framework CoreServices -lobjc -o "$@"
 
 $(TEST_INTERMEDIATES)/ppc/%.o: $(TEST_SOURCE_ROOT)/%.m
 	@mkdir -p "$(dir $@)"
@@ -46,4 +51,4 @@ $(TEST_INTERMEDIATES)/i386/%.o: $(TEST_SOURCE_ROOT)/%.m
 
 .PHONY: test-config
 
-$(TEST_PPC_OBJECTS) $(TEST_I386_OBJECTS): $(TEST_SOURCE_ROOT)/AppGUITestRunner.h
+$(TEST_PPC_OBJECTS) $(TEST_I386_OBJECTS): $(TEST_SOURCE_ROOT)/AppGUITestRunner.h $(SHARED_SOURCE_ROOT)/RCSyncMode.h

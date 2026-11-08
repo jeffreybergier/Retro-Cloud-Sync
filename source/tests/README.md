@@ -8,8 +8,8 @@ and `test-mac-*` commands remain supported.
 | --- | --- | --- |
 | Linux business logic | `make test-business-linux` | Native C parsing, stores, DAV mirrors/tokens, journals, conflict recovery, resource patching, local HTTP/TLS, photos, status, connection diagnostics, field/receipt policies and calendar projection |
 | macOS business integration | `make test-business-mac TEST_HOST=x4-vm` | Logging/status, shutdown, contacts/calendars Sync Services, conflict sessions, full two-way sync (contacts and calendars), plus the dedicated photo/partial-field scenarios |
-| macOS native stores (10.9+) | `make test-mac-native-stores TEST_HOST=x9-local` | AddressBook/EventKit import, edit, journal acknowledgement and owned-record cleanup; synthetic offline fixtures |
-| iOS native stores | `make test-ios-native-stores TEST_HOST=koolphone5` | Mobile launchd, iOS AddressBook/EventKit, synthetic import/edit/delete, exact receipts, restart/recovery, EXDATE and invitation preservation |
+| Historical macOS native adapters (not production) | `make test-mac-native-stores TEST_HOST=x9-local` | AddressBook/EventKit import, edit, journal acknowledgement and owned-record cleanup; synthetic offline fixtures |
+| Historical iOS native adapters (not production) | `make test-ios-native-stores TEST_HOST=koolphone5` | Mobile launchd, iOS AddressBook/EventKit, synthetic import/edit/delete, exact receipts, restart/recovery, EXDATE and invitation preservation |
 | macOS UI | `make test-ui-mac TEST_HOST=x4-vm` | Preferences, Accessibility, validation feedback, Start/Stop and installed service interaction |
 
 Linux tests run synthetic fixtures without credentials or external servers. The
@@ -54,6 +54,61 @@ original logs first, since the wrapper writes a new `two-way.log`.
 `make test-mac-network` is an opt-in internet/TLS diagnostic. Credentialed iCloud
 probes and `compare-host-libicalvcal` are also separate from the three suites.
 Offline fixtures do not establish live iCloud compatibility.
+
+## Cache-only worker and DAV proxy
+
+Production publication is limited to Sync Services on Mac OS X 10.4–10.6.
+iOS and 10.7+ select no native backend. Historical AddressBook/EventKit suites
+below remain useful for explicit recovery/adapter work, but do not validate the
+production architecture and their sources/frameworks are excluded from ordinary
+app builds.
+
+`make test-host-dav-proxy` is included in `make test-business-linux`. It exercises
+HTTP framing, authentication, safe route/XML/If-header rewriting, relative and
+sharded discovery, conditional writes, scheduling metadata, compression, error
+responses, opaque payload preservation, TLS issuer/hostname rejection, listener
+restart/idle shutdown, and no proxy-level write replay. The Python fixture uses
+an isolated ephemeral CA/server and synthetic credentials; no cloud account or
+system trust-store changes are involved. Its test certificate spans 2020–2035
+so a slightly stale VM clock does not defeat an otherwise isolated TLS test.
+
+Build native tools in Altivec, then run the host-side SSH runners sequentially
+on each Mac (substitute `BUILD_ROOT` paths if overridden):
+
+```sh
+docker compose run --rm altivec 'make build-mac-cache-tests build-mac-dav-tests MAC_SIGN=0'
+python3 source/tests/macOS/run-cache-worker.py build/tests/macOS/cache-worker/ppc x4-vm
+python3 source/tests/portable/run-dav-proxy-tests.py build/tests/macOS/dav-proxy/ppc --host x4-vm
+python3 source/tests/macOS/run-cache-worker.py build/tests/macOS/cache-worker/x86_64 x9-vm
+python3 source/tests/portable/run-dav-proxy-tests.py build/tests/macOS/dav-proxy/x86_64 --host x9-vm
+```
+
+The worker harness includes the real daemon worker with synthetic credentials
+and download hooks. It checks successful commits followed by failed-inventory
+rollback, preserved LastCacheSuccess, unchanged publication generations, empty
+write bases/journals, and zero native-backend selection, upload or history-prune
+calls. The DAV runner uses SSH tunnels to the local TLS fixture. Artifacts remain
+in unique `~/Desktop/RetroCloudCacheTests-*` / `RetroCloudDAVTests-*` directories;
+these runners never touch native Contacts/Calendar data.
+
+Mac UI coverage now includes the Connections/DAV controls, disabled proxy
+defaults, ungrouped decimal ports, platform-appropriate modes and cache settings.
+**Build the app as well as the GUI harness** before manually invoking its runner:
+`make macOS-release build-mac-app-tests MAC_SIGN=0`. Building only
+`build-mac-app-tests` does not refresh the staged application. The modern daemon
+status label contains separate proxy lines, not just Running/Stopped. The GUI
+harness includes PPC/i386/x86_64 slices. On modern Mac slices it checks
+`AXIsProcessTrusted` before modifying fixtures and exits 77 if approval is
+missing; the old global `AXAPIEnabled` switch is insufficient. If permission
+is revoked during a run, the recorded `kAXErrorAPIDisabled` is an environment
+block, not successful UI coverage. Grant normal Accessibility permission to
+the exact retained runner and rerun that directory's command. Do not edit TCC
+or suppress the permission check.
+
+`make build-ios-ui-tests` cross-builds the separate UIKit test app;
+`make build-ios-native-tests` explicitly builds the historical native harness.
+Neither implies device execution. Real iCloud/native-account and iPhone coverage
+must be recorded separately; see `docs/dav-proxy.md` for the integration checklist.
 
 ## Recurrence end removal diagnostics
 
@@ -287,7 +342,7 @@ run loop, matching the daemon and allowing AddressBook privacy replies to arrive
 rCloud app on an authorized, unlocked iPhone 5. It has its own bundle identifier
 and Keychain group. The runner registers it, opens its test URL, collects results,
 and removes it afterward. The installed production executable and launchd job
-remain untouched. `make ios-ui-tests` builds the bundle without running it.
+remain untouched. `make build-ios-ui-tests` builds the bundle without running it.
 
 The smoke test runs on the UIKit main thread, verifies the Mac pane order (Status, Mail, Sync, Log), traverses all options screens,
 checks the 568-point window, uses the actual Save action with synthetic Keychain
